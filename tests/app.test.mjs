@@ -510,7 +510,7 @@ describe('presets', () => {
 
         app.click(action('Delete'));
         app.click(app.$('.modal-btn.danger'));
-        assert.ok(!cards().some(n => n.startsWith('Calm')));
+        assert.ok(!cards().includes('Calm bsea/b'));
         assert.equal(app.run('presetState.current'), 'Default');
     });
 
@@ -635,7 +635,8 @@ describe('presets', () => {
         assert.deepEqual(builtin, [
             'Default', 'Aurora Dream', 'Lava Lamp', 'Neon Party', 'Ink on Paper', 'Starry Galaxy',
             'Molten Gold', 'Abyss', 'Mandala', 'Storm Cell', 'Pixel Arcade', 'Watercolor', 'Supernova', 'Mercury',
-            'RGB Swirls',
+            'RGB Swirls', 'Classic Silk', 'Classic Neon', 'Classic Ink', 'Classic Storm', 'Classic Haze',
+            'Smoke', 'Calm Water', 'Wildfire',
         ]);
         const seen = new Set();
         builtin.forEach(name => {

@@ -3234,6 +3234,66 @@ const BUILTIN_PRESETS = {
         PARTICLE_TURBULENCE: 51, PARTICLE_FADE: 75,
         TILT: true, TILT_STRENGTH: 100, WAKE_RIPPLE: true,
     },
+
+    // The Classic pack: built only from the original WebGL Fluid Simulation's own settings
+    // (fade, drag, pressure, curl, blob size, shading, bloom and sunrays), full-spectrum colors
+    // on black, like the original at its best
+    // Slow, long-lasting ribbons with a soft glow
+    'Classic Silk': {
+        PALETTE: 'Classic', DENSITY_DISSIPATION: fadeRate(12), VELOCITY_DISSIPATION: 0.1, PRESSURE: 0.8,
+        CURL: 4, SPLAT_RADIUS: 0.14, BLOOM_INTENSITY: 0.5, BLOOM_THRESHOLD: 0.55, SUNRAYS_WEIGHT: 0.6,
+    },
+    // Hot, thin strokes that burn bright and vanish quickly
+    'Classic Neon': {
+        PALETTE: 'Classic', DENSITY_DISSIPATION: fadeRate(1.4), VELOCITY_DISSIPATION: 0.3, CURL: 36,
+        SPLAT_RADIUS: 0.1, BLOOM_INTENSITY: 1.7, BLOOM_THRESHOLD: 0.2, SUNRAYS: false,
+    },
+    // Color that stays for most of a minute, flat and matte like ink in water
+    'Classic Ink': {
+        PALETTE: 'Classic', DENSITY_DISSIPATION: fadeRate(45), VELOCITY_DISSIPATION: 0.8, PRESSURE: 0.6,
+        CURL: 18, SPLAT_RADIUS: 0.2, BLOOM: false, SUNRAYS: false, COLORFUL: false,
+    },
+    // All curl and no drag: every touch keeps churning long after you let go
+    'Classic Storm': {
+        PALETTE: 'Classic', DENSITY_DISSIPATION: fadeRate(4), VELOCITY_DISSIPATION: 0.04, PRESSURE: 0.9,
+        CURL: 50, SPLAT_RADIUS: 0.3, BLOOM_INTENSITY: 0.9, SUNRAYS_WEIGHT: 1.0,
+    },
+    // Big, soft clouds with strong light shafts and only a faint glow
+    'Classic Haze': {
+        PALETTE: 'Classic', DENSITY_DISSIPATION: fadeRate(5), VELOCITY_DISSIPATION: 0.5, PRESSURE: 0.8,
+        CURL: 26, SPLAT_RADIUS: 0.6, BLOOM_INTENSITY: 0.3, BLOOM_THRESHOLD: 0.4, SUNRAYS_WEIGHT: 1.0,
+    },
+
+    // Smoke, water and fire: each built around one element
+    // Grey wisps that rise, curl and thin out into the dark
+    'Smoke': {
+        PALETTE: 'Ice', BACKGROUND: 'Charcoal', BG_BRIGHTNESS: 35,
+        AGE_COLORS: true, AGE_COLOR_COUNT: 3, AGE_COLOR_TIME: 60, AGE_COLOR_SHARPNESS: 0,
+        AGE_COLOR_1: { r: 235, g: 235, b: 240 }, AGE_COLOR_2: { r: 150, g: 152, b: 162 }, AGE_COLOR_3: { r: 70, g: 72, b: 82 },
+        BUOYANCY: 74, TURBULENCE: 25, CURL: 34, VELOCITY_DISSIPATION: 0.35, DENSITY_DISSIPATION: fadeRate(2.6),
+        SPLAT_RADIUS: 0.45, CONTINUOUS_DRAWING: true,
+        BLOOM_INTENSITY: 0.35, BLOOM_THRESHOLD: 0.6, SUNRAYS_WEIGHT: 0.7, GLOW_INTENSITY: 12, BLUR: 8,
+        SPLASHES: true,
+    },
+    // A still, glassy pond: raindrops ring outward, light catches the ripples
+    'Calm Water': {
+        PALETTE: 'Ocean', BACKGROUND: 'Deep Ocean',
+        SIM_MODE: 'Rain on a Pond', VISCOSITY: 30, CURL: 6, VELOCITY_DISSIPATION: 0.6, DENSITY_DISSIPATION: fadeRate(2.8),
+        SPLAT_RADIUS: 0.35, SHADING: true, SPECULAR: true, SPECULAR_STYLE: 'Soft', REFLECTION: 45, REFRACTION: 35,
+        DEPTH: 30, TRANSPARENCY: 20, BLOOM_INTENSITY: 0.5, BLOOM_THRESHOLD: 0.55, SUNRAYS_WEIGHT: 0.8,
+    },
+    // Flames that leap up from your finger, burning white-hot to orange, red and smoke, throwing sparks
+    'Wildfire': {
+        PALETTE: 'Fire', BACKGROUND: 'Ember',
+        BUOYANCY: 85, TURBULENCE: 40, CURL: 40, VELOCITY_DISSIPATION: 0.5, DENSITY_DISSIPATION: fadeRate(1.2),
+        SPLAT_RADIUS: 0.22, INJECTION: 'Fountain', CONTINUOUS_DRAWING: true,
+        AGE_COLORS: true, AGE_COLOR_COUNT: 4, AGE_COLOR_TIME: 35, AGE_COLOR_SHARPNESS: 10,
+        AGE_COLOR_1: { r: 255, g: 245, b: 200 }, AGE_COLOR_2: { r: 255, g: 160, b: 30 }, AGE_COLOR_3: { r: 230, g: 40, b: 20 },
+        AGE_COLOR_4: { r: 60, g: 40, b: 40 },
+        BLOOM_INTENSITY: 1.3, BLOOM_THRESHOLD: 0.4, GLOW_INTENSITY: 25, FLARE: true, FLARE_STYLE: 'Soft',
+        PARTICLES: true, PARTICLE_STYLE: 'Sparks', PARTICLE_AMOUNT: 'High', PARTICLE_COLOR_MODE: 'Temperature-Based',
+        PARTICLE_SPEED: 60, PARTICLE_FADE: 55, PARTICLE_SIZE: 10, SPLASHES: true,
+    },
 };
 
 const PRESET_SPACES = 10;   // how many presets of your own fit before one has to be replaced
