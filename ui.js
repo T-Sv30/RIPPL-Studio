@@ -438,14 +438,30 @@
                 if (a.disabled && a.disabled()) b.setAttribute('aria-disabled', 'true');
                 actions.appendChild(b);
             });
+            // Built-in presets in their groups (anything not in a group goes last), with chips that jump to each
+            const groups = (p.groups ? p.groups() : []).map(g => ({ label: g.label, names: g.names.filter(n => builtin.includes(n)) }))
+                .filter(g => g.names.length);
+            const grouped = new Set([].concat(...groups.map(g => g.names)));
+            const rest = builtin.filter(n => !grouped.has(n));
+            if (rest.length) groups.push({ label: groups.length ? 'More' : 'Built in', names: rest });
+            const sections = groups.map(g => ({ label: g.label, heading: h('h3', { class: 'rs-heading rs-group-heading' }, g.label), names: g.names }));
+            const jump = h('div', { class: 'rs-chips rs-group-jump', role: 'navigation', 'aria-label': 'Preset groups' });
+            sections.forEach(s => {
+                const chip = h('button', { class: 'rs-chip', type: 'button' }, s.label);
+                chip.addEventListener('click', () => {
+                    haptic('light');
+                    if (typeof s.heading.scrollIntoView === 'function') s.heading.scrollIntoView({ block: 'start', behavior: 'smooth' });
+                });
+                jump.appendChild(chip);
+            });
             el.replaceChildren(
                 intro((tabById('presets') || {}).help),
                 h('h3', { class: 'rs-heading' }, 'Your looks'),
                 mine.length ? grid(mine) : h('p', { class: 'rs-empty' }, 'Nothing saved yet. Shape the fluid the way you like it, then tap “Save this look”.'),
                 actions,
                 helpList(p.actions),
-                h('h3', { class: 'rs-heading' }, 'Built in'),
-                grid(builtin)
+                ...(sections.length > 1 ? [jump] : []),
+                ...[].concat(...sections.map(s => [s.heading, grid(s.names)]))
             );
             if (focusedName) {
                 const again = Array.from(el.querySelectorAll('.rs-preset')).find(c => c.textContent === focusedName);

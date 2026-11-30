@@ -7,7 +7,8 @@ const start = options => (app = boot(options));
 afterEach(() => { if (app) app.close(); app = null; });
 
 // A device that has been used before: welcomed, and the app has already recorded a preset choice
-const WELCOMED = { 'rippl.welcomed': '1', 'fluidfix.currentPreset': 'Default' };
+// Random look at start is switched off so each test begins on a known preset
+const WELCOMED = { 'rippl.welcomed': '1', 'fluidfix.currentPreset': 'Default', 'rippl.device': JSON.stringify({ RANDOM_START: false }) };
 
 function openTab (label, section) {
     app.run('RipplUI.open()');
@@ -489,6 +490,39 @@ describe('presets', () => {
     const cards = () => app.$$('.rs-preset .rs-preset-name').map(n => n.textContent);
     const action = label => app.$$('.rs-actions .rs-btn').find(b => b.textContent === label);
 
+    test('built-in presets are grouped, and the chips jump to each group', () => {
+        start({ storage: WELCOMED });
+        const groups = JSON.parse(app.run('JSON.stringify(PRESET_GROUPS)'));
+        const builtin = JSON.parse(app.run('JSON.stringify(Object.keys(BUILTIN_PRESETS))'));
+        const placed = [].concat(...groups.map(g => g.names));
+        assert.deepEqual([...placed].sort(), [...builtin].sort(), 'every built-in preset is in exactly one group');
+        assert.equal(new Set(placed).size, placed.length);
+
+        openTab('Presets');
+        const headings = app.$$('.rs-group-heading').map(h => h.textContent);
+        assert.deepEqual(headings, ['Originals', 'Classic', 'Water', 'Fire', 'Air and sky', 'Earth', 'Space']);
+        const chips = app.$$('.rs-group-jump .rs-chip');
+        assert.deepEqual(chips.map(c => c.textContent), headings);
+        // Each heading is followed by its own cards
+        app.$$('.rs-group-heading').forEach((h, i) => {
+            assert.deepEqual(Array.from(h.nextElementSibling.querySelectorAll('.rs-preset-name')).map(n => n.textContent), groups[i].names);
+        });
+        let scrolledTo = null;
+        app.window.HTMLElement.prototype.scrollIntoView = function () { scrolledTo = this.textContent; };
+        app.click(chips[3]);
+        assert.equal(scrolledTo, 'Fire');
+        assert.deepEqual(app.errors, []);
+    });
+
+    test('a built-in preset left out of the groups still shows, under More', () => {
+        start({ storage: WELCOMED });
+        app.run("BUILTIN_PRESETS['Extra Look'] = { CURL: 7 }");
+        openTab('Presets');
+        const more = app.$$('.rs-group-heading').find(h => h.textContent === 'More');
+        assert.ok(more);
+        assert.deepEqual(Array.from(more.nextElementSibling.querySelectorAll('.rs-preset-name')).map(n => n.textContent), ['Extra Look']);
+    });
+
     test('save, rename and delete a look', async () => {
         start({ storage: WELCOMED });
         openTab('Presets');
@@ -510,7 +544,7 @@ describe('presets', () => {
 
         app.click(action('Delete'));
         app.click(app.$('.modal-btn.danger'));
-        assert.ok(!cards().some(n => n.startsWith('Calm')));
+        assert.ok(!cards().includes('Calm bsea/b'));
         assert.equal(app.run('presetState.current'), 'Default');
     });
 
@@ -611,31 +645,74 @@ describe('presets', () => {
         assert.equal(app.run('config.CURL'), 3);
     });
 
-    test('a fresh install opens on RGB Swirls; a device that has chosen a preset keeps it', () => {
-        start();
+    test('every start opens a different built-in preset, applied in full', () => {
+        const seen = new Set();
+        let last = null;
+        for (let i = 0; i < 12; i++) {
+            start(last ? { storage: { 'rippl.welcomed': '1', 'fluidfix.currentPreset': last } } : undefined);
+            const name = app.run('presetState.current');
+            assert.equal(app.run('isBuiltin(presetState.current)'), true);
+            assert.notEqual(name, last, 'never the same look twice in a row');
+            assert.equal(app.window.localStorage.getItem('fluidfix.currentPreset'), name);
+            const values = JSON.parse(app.run('JSON.stringify(BUILTIN_PRESETS[presetState.current])'));
+            Object.keys(values).filter(k => typeof values[k] !== 'object').forEach(k =>
+                assert.equal(app.run('config.' + k), values[k], name + ': ' + k + ' is applied, not just selected'));
+            seen.add(name);
+            last = name;
+            app.close();
+        }
+        assert.ok(seen.size >= 6, 'twelve starts gave ' + seen.size + ' different looks');
+    });
+
+    test('the welcomed start names the look it picked; the wallpaper keeps its own look', async () => {
+        start({ storage: { 'rippl.welcomed': '1' } });
+        await new Promise(r => setTimeout(r, 700));
+        assert.equal(app.$('#toast').textContent, app.run('presetState.current'));
+        app.close();
+
+        start({ url: 'https://localhost/?wallpaper=1', storage: { 'fluidfix.currentPreset': 'Lava Lamp' } });
+        assert.equal(app.run('presetState.current'), 'Lava Lamp', 'no random look behind the home screen');
+    });
+
+    test('with Random look at start off, a fresh install opens on RGB Swirls and a chosen preset stays', () => {
+        const OFF = JSON.stringify({ RANDOM_START: false });
+        start({ storage: { 'rippl.device': OFF } });
         assert.equal(app.run('presetState.current'), 'RGB Swirls');
         assert.equal(app.run('config.SWIRL'), 75, 'the look is applied, not just selected');
         assert.equal(app.window.localStorage.getItem('fluidfix.currentPreset'), 'RGB Swirls');
         app.close();
 
-        start({ storage: { 'rippl.welcomed': '1', 'fluidfix.currentPreset': 'Default' } });
+        start({ storage: { 'rippl.welcomed': '1', 'fluidfix.currentPreset': 'Default', 'rippl.device': OFF } });
         assert.equal(app.run('presetState.current'), 'Default', 'Default was a choice, so it stays');
         assert.equal(app.run('config.SWIRL'), 0);
         app.close();
 
-        start({ storage: { 'rippl.welcomed': '1', 'fluidfix.currentPreset': 'Lava Lamp' } });
+        start({ storage: { 'rippl.welcomed': '1', 'fluidfix.currentPreset': 'Lava Lamp', 'rippl.device': OFF } });
         assert.equal(app.run('presetState.current'), 'Lava Lamp');
         assert.equal(app.run('config.PALETTE'), 'Fire');
     });
 
-    test('ships fifteen built-in looks, every one valid and different', () => {
+    test('Random look at start is a switch in System › App, remembered on this device', () => {
+        start({ storage: WELCOMED });
+        openTab('System', 'App');
+        const sw = row('Random look at start').querySelector('.rs-switch');
+        assert.equal(sw.getAttribute('aria-checked'), 'false');
+        app.click(sw);
+        assert.equal(app.run('deviceSettings.RANDOM_START'), true);
+        app.frames(5);
+        assert.equal(JSON.parse(app.window.localStorage.getItem('rippl.device')).RANDOM_START, true);
+    });
+
+    test('ships its built-in looks, every one valid and different', () => {
         start({ storage: WELCOMED });
         app.frames(2);
         const builtin = JSON.parse(app.run('JSON.stringify(Object.keys(BUILTIN_PRESETS))'));
         assert.deepEqual(builtin, [
             'Default', 'Aurora Dream', 'Lava Lamp', 'Neon Party', 'Ink on Paper', 'Starry Galaxy',
             'Molten Gold', 'Abyss', 'Mandala', 'Storm Cell', 'Pixel Arcade', 'Watercolor', 'Supernova', 'Mercury',
-            'RGB Swirls',
+            'RGB Swirls', 'Classic Silk', 'Classic Neon', 'Classic Ink', 'Classic Storm', 'Classic Haze',
+            'Smoke', 'Calm Water', 'Wildfire',
+            'Ocean Waves', 'Waterfall', 'Maelstrom', 'Lagoon', 'Steam', 'Morning Mist', 'Frost', 'Snowfall', 'Monsoon', 'Bioluminescent Tide', 'Lava Flow', 'Embers', 'Candlelight', 'Volcano', 'Sunspot', 'Blue Flame', 'Northern Sky', 'Twister', 'Electric Arc', 'Cumulus', 'Sandstorm', 'Crystal Cave', 'Toxic Waste', 'Oil Slick', 'Honey Drip', 'Forest Spores', 'Event Horizon', 'Star Nursery',
         ]);
         const seen = new Set();
         builtin.forEach(name => {

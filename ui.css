@@ -926,6 +926,14 @@ body.sheet-open .rs-dock {
 
 /* ---------- Presets ---------- */
 
+.rs-group-jump {
+    margin: var(--rs-s3) var(--rs-s4) 0;
+}
+
+.rs-group-heading {
+    scroll-margin-top: var(--rs-s4);
+}
+
 .rs-presets {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));

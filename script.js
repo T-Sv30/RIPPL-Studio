@@ -3113,13 +3113,25 @@ function refreshPresetList () {
 
 const FIRST_LOOK = 'RGB Swirls';   // what a fresh install opens with, before any preset has been chosen
 
-// Restores the last preset used on this device; runs once everything is initialized
+// A built-in preset picked at random, never the one named (so two starts in a row differ)
+function randomBuiltinPreset (not) {
+    const names = Object.keys(BUILTIN_PRESETS).filter(n => n !== not);
+    return names[Math.floor(Math.random() * names.length)] || 'Default';
+}
+
+// Opens with a random built-in preset (Random look at start), or restores the last preset used
+// on this device; runs once everything is initialized
 function initPresets () {
     DEFAULT_VALUES = snapshotValues();
     loadStoredPresets();
     const saved = storeGet('fluidfix.currentPreset');
     try {
-        if (!saved) selectPreset(FIRST_LOOK, true);
+        if (deviceSettings.RANDOM_START && !WALLPAPER_MODE) {
+            const name = randomBuiltinPreset(saved);
+            selectPreset(name, true);
+            if (storeGet('rippl.welcomed')) setTimeout(() => showToast(name), 600);
+        }
+        else if (!saved) selectPreset(FIRST_LOOK, true);
         else if (saved !== 'Default' && presetNames().indexOf(saved) !== -1) selectPreset(saved, true);
         else selectPreset('Default', false);
     } catch (e) {
@@ -3234,7 +3246,306 @@ const BUILTIN_PRESETS = {
         PARTICLE_TURBULENCE: 51, PARTICLE_FADE: 75,
         TILT: true, TILT_STRENGTH: 100, WAKE_RIPPLE: true,
     },
+
+    // The Classic pack: built only from the original WebGL Fluid Simulation's own settings
+    // (fade, drag, pressure, curl, blob size, shading, bloom and sunrays), full-spectrum colors
+    // on black, like the original at its best
+    // Slow, long-lasting ribbons with a soft glow
+    'Classic Silk': {
+        PALETTE: 'Classic', DENSITY_DISSIPATION: fadeRate(12), VELOCITY_DISSIPATION: 0.1, PRESSURE: 0.8,
+        CURL: 4, SPLAT_RADIUS: 0.14, BLOOM_INTENSITY: 0.5, BLOOM_THRESHOLD: 0.55, SUNRAYS_WEIGHT: 0.6,
+    },
+    // Hot, thin strokes that burn bright and vanish quickly
+    'Classic Neon': {
+        PALETTE: 'Classic', DENSITY_DISSIPATION: fadeRate(1.4), VELOCITY_DISSIPATION: 0.3, CURL: 36,
+        SPLAT_RADIUS: 0.1, BLOOM_INTENSITY: 1.7, BLOOM_THRESHOLD: 0.2, SUNRAYS: false,
+    },
+    // Color that stays for most of a minute, flat and matte like ink in water
+    'Classic Ink': {
+        PALETTE: 'Classic', DENSITY_DISSIPATION: fadeRate(45), VELOCITY_DISSIPATION: 0.8, PRESSURE: 0.6,
+        CURL: 18, SPLAT_RADIUS: 0.2, BLOOM: false, SUNRAYS: false, COLORFUL: false,
+    },
+    // All curl and no drag: every touch keeps churning long after you let go
+    'Classic Storm': {
+        PALETTE: 'Classic', DENSITY_DISSIPATION: fadeRate(4), VELOCITY_DISSIPATION: 0.04, PRESSURE: 0.9,
+        CURL: 50, SPLAT_RADIUS: 0.3, BLOOM_INTENSITY: 0.9, SUNRAYS_WEIGHT: 1.0,
+    },
+    // Big, soft clouds with strong light shafts and only a faint glow
+    'Classic Haze': {
+        PALETTE: 'Classic', DENSITY_DISSIPATION: fadeRate(5), VELOCITY_DISSIPATION: 0.5, PRESSURE: 0.8,
+        CURL: 26, SPLAT_RADIUS: 0.6, BLOOM_INTENSITY: 0.3, BLOOM_THRESHOLD: 0.4, SUNRAYS_WEIGHT: 1.0,
+    },
+
+    // Smoke, water and fire: each built around one element
+    // Grey wisps that rise, curl and thin out into the dark
+    'Smoke': {
+        PALETTE: 'Ice', BACKGROUND: 'Charcoal', BG_BRIGHTNESS: 35,
+        AGE_COLORS: true, AGE_COLOR_COUNT: 3, AGE_COLOR_TIME: 60, AGE_COLOR_SHARPNESS: 0,
+        AGE_COLOR_1: { r: 235, g: 235, b: 240 }, AGE_COLOR_2: { r: 150, g: 152, b: 162 }, AGE_COLOR_3: { r: 70, g: 72, b: 82 },
+        BUOYANCY: 74, TURBULENCE: 25, CURL: 34, VELOCITY_DISSIPATION: 0.35, DENSITY_DISSIPATION: fadeRate(2.6),
+        SPLAT_RADIUS: 0.45, CONTINUOUS_DRAWING: true,
+        BLOOM_INTENSITY: 0.35, BLOOM_THRESHOLD: 0.6, SUNRAYS_WEIGHT: 0.7, GLOW_INTENSITY: 12, BLUR: 8,
+        SPLASHES: true,
+    },
+    // A still, glassy pond: raindrops ring outward, light catches the ripples
+    'Calm Water': {
+        PALETTE: 'Ocean', BACKGROUND: 'Deep Ocean',
+        SIM_MODE: 'Rain on a Pond', VISCOSITY: 30, CURL: 6, VELOCITY_DISSIPATION: 0.6, DENSITY_DISSIPATION: fadeRate(2.8),
+        SPLAT_RADIUS: 0.35, SHADING: true, SPECULAR: true, SPECULAR_STYLE: 'Soft', REFLECTION: 45, REFRACTION: 35,
+        DEPTH: 30, TRANSPARENCY: 20, BLOOM_INTENSITY: 0.5, BLOOM_THRESHOLD: 0.55, SUNRAYS_WEIGHT: 0.8,
+    },
+    // Flames that leap up from your finger, burning white-hot to orange, red and smoke, throwing sparks
+    'Wildfire': {
+        PALETTE: 'Fire', BACKGROUND: 'Ember',
+        BUOYANCY: 85, TURBULENCE: 40, CURL: 40, VELOCITY_DISSIPATION: 0.5, DENSITY_DISSIPATION: fadeRate(1.2),
+        SPLAT_RADIUS: 0.22, INJECTION: 'Fountain', CONTINUOUS_DRAWING: true,
+        AGE_COLORS: true, AGE_COLOR_COUNT: 4, AGE_COLOR_TIME: 35, AGE_COLOR_SHARPNESS: 10,
+        AGE_COLOR_1: { r: 255, g: 245, b: 200 }, AGE_COLOR_2: { r: 255, g: 160, b: 30 }, AGE_COLOR_3: { r: 230, g: 40, b: 20 },
+        AGE_COLOR_4: { r: 60, g: 40, b: 40 },
+        BLOOM_INTENSITY: 1.3, BLOOM_THRESHOLD: 0.4, GLOW_INTENSITY: 25, FLARE: true, FLARE_STYLE: 'Soft',
+        PARTICLES: true, PARTICLE_STYLE: 'Sparks', PARTICLE_AMOUNT: 'High', PARTICLE_COLOR_MODE: 'Temperature-Based',
+        PARTICLE_SPEED: 60, PARTICLE_FADE: 55, PARTICLE_SIZE: 10, SPLASHES: true,
+    },
+    // ----- Water -----
+    // Rolling swells that travel across the screen, glossy on top with flecks of foam
+    'Ocean Waves': {
+        PALETTE: 'Ocean', BACKGROUND: 'Deep Ocean', SIM_MODE: 'Waves', VISCOSITY: 15,
+        SHADING: true, SPECULAR: true, SPECULAR_STYLE: 'Glossy', REFLECTION: 40, DEPTH: 35, BLOOM_INTENSITY: 0.5,
+        PARTICLES: true, PARTICLE_STYLE: 'Dust', PARTICLE_AMOUNT: 'Medium', PARTICLE_COLOR_MODE: 'Single Color',
+        PARTICLE_COLOR: { r: 235, g: 250, b: 255 }, PARTICLE_SIZE: 14, PARTICLE_FADE: 40, PARTICLE_GLOW: 20,
+    },
+    // Color pours off the top and crashes down through a veil of mist
+    'Waterfall': {
+        PALETTE: 'Ocean', BACKGROUND: 'Deep Ocean', SIM_MODE: 'Waterfall', CURL: 24,
+        SPECULAR: true, SPECULAR_STYLE: 'Soft', REFLECTION: 25, MOTION: true, MOTION_STYLE: 'Fluid', MOTION_INTENSITY: 35,
+        PARTICLES: true, PARTICLE_STYLE: 'Points', PARTICLE_AMOUNT: 'High', PARTICLE_COLOR_MODE: 'Single Color',
+        PARTICLE_COLOR: { r: 220, g: 245, b: 255 }, PARTICLE_SIZE: 10, PARTICLE_FADE: 60, PARTICLE_GLOW: 30,
+    },
+    // A deep whirlpool that drags everything down into its dark middle
+    'Maelstrom': {
+        PALETTE: 'Ocean', BACKGROUND: 'Deep Ocean', SIM_MODE: 'Whirlpool', FIELD_STRENGTH: 85, CURL: 30,
+        SHADING: true, DEPTH: 45, REFRACTION: 25, SPECULAR: true, SPECULAR_STYLE: 'Glossy', TRAILS: true,
+    },
+    // Clear turquoise shallows with sunlight dancing on the bottom
+    'Lagoon': {
+        PALETTE: 'Aurora', BACKGROUND: 'Deep Ocean', BG_BRIGHTNESS: 70,
+        AGE_COLORS: true, AGE_COLOR_COUNT: 3, AGE_COLOR_TIME: 55,
+        AGE_COLOR_1: { r: 180, g: 255, b: 240 }, AGE_COLOR_2: { r: 40, g: 210, b: 200 }, AGE_COLOR_3: { r: 20, g: 110, b: 170 },
+        VISCOSITY: 20, CURL: 14, REFRACTION: 45, TRANSPARENCY: 25, SUNRAYS_WEIGHT: 1.0, BLOOM_INTENSITY: 0.6,
+        SPECULAR: true, SPECULAR_STYLE: 'Soft', SPLASHES: true,
+    },
+    // White vapour that billows up fast and is gone in a moment
+    'Steam': {
+        PALETTE: 'Ice', BACKGROUND: 'Midnight',
+        AGE_COLORS: true, AGE_COLOR_COUNT: 2, AGE_COLOR_TIME: 30,
+        AGE_COLOR_1: { r: 255, g: 255, b: 255 }, AGE_COLOR_2: { r: 170, g: 180, b: 195 },
+        BUOYANCY: 90, TURBULENCE: 35, CURL: 30, DENSITY_DISSIPATION: fadeRate(1.5), SPLAT_RADIUS: 0.4,
+        BLUR: 12, TRANSPARENCY: 30, BLOOM_INTENSITY: 0.3, CONTINUOUS_DRAWING: true,
+    },
+    // Slow banks of fog that drift sideways and hang in the air
+    'Morning Mist': {
+        PALETTE: 'Ice', BACKGROUND: 'Midnight', BG_BRIGHTNESS: 65,
+        AGE_COLORS: true, AGE_COLOR_COUNT: 2, AGE_COLOR_TIME: 80,
+        AGE_COLOR_1: { r: 225, g: 232, b: 245 }, AGE_COLOR_2: { r: 130, g: 145, b: 175 },
+        SPLAT_RADIUS: 0.8, CURL: 10, VELOCITY_DISSIPATION: 1.5, DENSITY_DISSIPATION: fadeRate(8),
+        FLOW_DIRECTION: 'Right', FLOW_SPEED: 6, EDGE: 'Wrap', BG_BLUR: 60, BLOOM: false, GLOW_INTENSITY: 15, GLOW_RADIUS: 80,
+        SPLASHES: true,
+    },
+    // Thick, icy color that barely moves, glinting and bending the light like glass
+    'Frost': {
+        PALETTE: 'Ice', BACKGROUND: 'Midnight',
+        VISCOSITY: 70, CURL: 5, DENSITY_DISSIPATION: fadeRate(20), VELOCITY_DISSIPATION: 0.8, SPLAT_RADIUS: 0.18,
+        SPECULAR: true, SPECULAR_STYLE: 'Sharp', REFRACTION: 40, REFLECTION: 50, SHARPEN: 40, DEPTH: 30,
+        BLOOM_INTENSITY: 0.6, BLOOM_THRESHOLD: 0.5,
+    },
+    // Snowflakes drift down over a cold night sky; stir them into flurries
+    'Snowfall': {
+        PALETTE: 'Ice', BACKGROUND: 'Midnight',
+        FLOW_DIRECTION: 'Down', FLOW_SPEED: 10, EDGE: 'Wrap', CURL: 12, SPLAT_RADIUS: 0.3, DENSITY_DISSIPATION: fadeRate(2),
+        BLOOM_INTENSITY: 0.4, SPLASHES: true,
+        PARTICLES: true, PARTICLE_STYLE: 'Dust', PARTICLE_AMOUNT: 'Ultra', PARTICLE_MIX: 70, PARTICLE_COLOR_MODE: 'Single Color',
+        PARTICLE_COLOR: { r: 255, g: 255, b: 255 }, PARTICLE_SIZE: 28, PARTICLE_SPEED: 15, PARTICLE_DRAG: 80,
+        PARTICLE_FADE: 10, PARTICLE_GLOW: 40, PARTICLE_TURBULENCE: 30,
+    },
+    // Driving rain in streaks, pouring off the bottom of the screen; shake for thunder
+    'Monsoon': {
+        PALETTE: 'Ocean', BACKGROUND: 'Charcoal',
+        GRAVITY: 60, FLOW_DIRECTION: 'Down', FLOW_SPEED: 50, EDGE: 'Void', CURL: 15, SPLAT_RADIUS: 0.2,
+        SHAKE_BURST: true, MOTION: true, MOTION_STYLE: 'Smooth', MOTION_INTENSITY: 30, SATURATION: 35,
+        PARTICLES: true, PARTICLE_STYLE: 'Lines', PARTICLE_AMOUNT: 'Very High', PARTICLE_COLOR_MODE: 'Single Color',
+        PARTICLE_COLOR: { r: 190, g: 215, b: 240 }, PARTICLE_SPEED: 85, PARTICLE_LENGTH: 80, PARTICLE_SIZE: 8, PARTICLE_FADE: 50,
+    },
+    // Every touch lights up glowing plankton that fades back into the dark sea
+    'Bioluminescent Tide': {
+        PALETTE: 'Aurora', BACKGROUND: 'Deep Ocean', BG_BRIGHTNESS: 30,
+        AGE_COLORS: true, AGE_COLOR_COUNT: 3, AGE_COLOR_TIME: 45, AGE_COLOR_SHARPNESS: 5,
+        AGE_COLOR_1: { r: 180, g: 255, b: 255 }, AGE_COLOR_2: { r: 0, g: 200, b: 255 }, AGE_COLOR_3: { r: 10, g: 40, b: 140 },
+        VISCOSITY: 20, CURL: 15, GLOW_INTENSITY: 40, GLOW_RADIUS: 60, BLOOM_INTENSITY: 1.1, BLOOM_THRESHOLD: 0.35,
+        PARTICLES: true, PARTICLE_STYLE: 'Glow', PARTICLE_AMOUNT: 'High', PARTICLE_COLOR_MODE: 'Single Color',
+        PARTICLE_COLOR: { r: 120, g: 255, b: 255 }, PARTICLE_SPREAD: 30, PARTICLE_FADE: 45, PARTICLE_GLOW: 70,
+    },
+
+    // ----- Fire -----
+    // Thick molten rock oozing downhill, cooling from yellow through red to a black crust
+    'Lava Flow': {
+        PALETTE: 'Fire', BACKGROUND: 'Ember',
+        VISCOSITY: 80, GRAVITY: 25, CURL: 5, SPLAT_RADIUS: 0.35, DENSITY_DISSIPATION: fadeRate(25), VELOCITY_DISSIPATION: 0.4,
+        AGE_COLORS: true, AGE_COLOR_COUNT: 4, AGE_COLOR_TIME: 80, AGE_COLOR_SHARPNESS: 10,
+        AGE_COLOR_1: { r: 255, g: 235, b: 120 }, AGE_COLOR_2: { r: 255, g: 120, b: 20 }, AGE_COLOR_3: { r: 170, g: 20, b: 10 },
+        AGE_COLOR_4: { r: 35, g: 20, b: 18 },
+        SHADING: true, DEPTH: 50, SPECULAR: true, SPECULAR_STYLE: 'Soft', GLOW_INTENSITY: 30, BLOOM_INTENSITY: 1.0,
+    },
+    // Glowing embers drift up from a dying fire and wink out
+    'Embers': {
+        PALETTE: 'Fire', BACKGROUND: 'Ember', SIM_MODE: 'Fireflies', BUOYANCY: 70,
+        BLOOM_INTENSITY: 1.2, BLOOM_THRESHOLD: 0.4, GLOW_INTENSITY: 20,
+        PARTICLES: true, PARTICLE_STYLE: 'Sparks', PARTICLE_AMOUNT: 'High', PARTICLE_COLOR_MODE: 'Temperature-Based',
+        PARTICLE_SPEED: 30, PARTICLE_SIZE: 12, PARTICLE_FADE: 35, PARTICLE_TURBULENCE: 40,
+    },
+    // A single quiet flame that flickers wherever you hold your finger
+    'Candlelight': {
+        PALETTE: 'Gold', BACKGROUND: 'Black',
+        INJECTION: 'Fountain', CONTINUOUS_DRAWING: true, SPLAT_RADIUS: 0.08, BUOYANCY: 80, TURBULENCE: 10, CURL: 10,
+        DENSITY_DISSIPATION: fadeRate(0.8), VELOCITY_DISSIPATION: 0.6,
+        AGE_COLORS: true, AGE_COLOR_COUNT: 3, AGE_COLOR_TIME: 25,
+        AGE_COLOR_1: { r: 255, g: 250, b: 225 }, AGE_COLOR_2: { r: 255, g: 200, b: 60 }, AGE_COLOR_3: { r: 255, g: 100, b: 20 },
+        GLOW_INTENSITY: 35, GLOW_RADIUS: 70, FLARE: true, FLARE_STYLE: 'Soft', BLOOM_INTENSITY: 1.0,
+    },
+    // Fire bursts from the ground, arcs high and rains down as ash, with the screen rumbling
+    'Volcano': {
+        PALETTE: 'Fire', BACKGROUND: 'Ember', SIM_MODE: 'Fountain', CURL: 25,
+        AGE_COLORS: true, AGE_COLOR_COUNT: 4, AGE_COLOR_TIME: 55,
+        AGE_COLOR_1: { r: 255, g: 240, b: 150 }, AGE_COLOR_2: { r: 255, g: 110, b: 20 }, AGE_COLOR_3: { r: 160, g: 30, b: 20 },
+        AGE_COLOR_4: { r: 60, g: 55, b: 55 },
+        BLOOM_INTENSITY: 1.2, GLOW_INTENSITY: 20, SHAKE: true, SHAKE_STYLE: 'Subtle',
+        PARTICLES: true, PARTICLE_STYLE: 'Sparks', PARTICLE_AMOUNT: 'High', PARTICLE_COLOR_MODE: 'Temperature-Based',
+        PARTICLE_PUSH: 65, PARTICLE_SPEED: 70, PARTICLE_FADE: 40,
+    },
+    // The churning surface of a star, throwing loops of fire into space
+    'Sunspot': {
+        PALETTE: 'Gold', BACKGROUND: 'Black', SIM_MODE: 'Solar Flare', TURBULENCE: 30,
+        BLOOM_INTENSITY: 1.4, BLOOM_THRESHOLD: 0.35, FLARE: true, FLARE_STYLE: 'Cinematic', GLOW_INTENSITY: 25,
+        GAMMA: true, GAMMA_MODE: 'Cinematic',
+    },
+    // A gas flame burning white at the core and blue-violet at the tips
+    'Blue Flame': {
+        PALETTE: 'Ice', BACKGROUND: 'Black',
+        BUOYANCY: 85, TURBULENCE: 30, CURL: 35, VELOCITY_DISSIPATION: 0.5, DENSITY_DISSIPATION: fadeRate(1),
+        SPLAT_RADIUS: 0.18, INJECTION: 'Fountain', CONTINUOUS_DRAWING: true,
+        AGE_COLORS: true, AGE_COLOR_COUNT: 4, AGE_COLOR_TIME: 30, AGE_COLOR_SHARPNESS: 10,
+        AGE_COLOR_1: { r: 240, g: 250, b: 255 }, AGE_COLOR_2: { r: 80, g: 200, b: 255 }, AGE_COLOR_3: { r: 40, g: 80, b: 255 },
+        AGE_COLOR_4: { r: 110, g: 40, b: 200 },
+        BLOOM_INTENSITY: 1.3, BLOOM_THRESHOLD: 0.4, GLOW_INTENSITY: 25,
+    },
+
+    // ----- Air and sky -----
+    // Curtains of green and violet light rippling over a starry night
+    'Northern Sky': {
+        PALETTE: 'Aurora', BACKGROUND: 'Midnight', SIM_MODE: 'Northern Lights',
+        GLOW_INTENSITY: 30, GLOW_RADIUS: 70, BLOOM_INTENSITY: 0.9, MOTION: true, MOTION_STYLE: 'Smooth', MOTION_INTENSITY: 30,
+        PARTICLES: true, PARTICLE_STYLE: 'Points', PARTICLE_AMOUNT: 'Medium', PARTICLE_MIX: 40, PARTICLE_COLOR_MODE: 'Single Color',
+        PARTICLE_COLOR: { r: 255, g: 255, b: 255 }, PARTICLE_SIZE: 8, PARTICLE_SPEED: 5, PARTICLE_FADE: 5, PARTICLE_GLOW: 50,
+    },
+    // A dusty funnel that spins up from the ground, flinging grit as it goes
+    'Twister': {
+        PALETTE: 'Gold', BACKGROUND: 'Charcoal', SIM_MODE: 'Tornado', CURL: 50,
+        AGE_COLORS: true, AGE_COLOR_COUNT: 3, AGE_COLOR_TIME: 60,
+        AGE_COLOR_1: { r: 225, g: 205, b: 170 }, AGE_COLOR_2: { r: 150, g: 125, b: 95 }, AGE_COLOR_3: { r: 80, g: 70, b: 65 },
+        SHAKE: true, SHAKE_STYLE: 'Subtle', BLOOM: false,
+        PARTICLES: true, PARTICLE_STYLE: 'Dust', PARTICLE_AMOUNT: 'Very High', PARTICLE_COLOR_MODE: 'Single Color',
+        PARTICLE_COLOR: { r: 200, g: 175, b: 135 }, PARTICLE_SPEED: 60, PARTICLE_TURBULENCE: 50,
+    },
+    // Crackling arcs of electricity jumping between two poles
+    'Electric Arc': {
+        PALETTE: 'Ice', BACKGROUND: 'Black', SIM_MODE: 'Magnetic', TURBULENCE: 35,
+        NEON: true, BLOOM_INTENSITY: 1.5, BLOOM_THRESHOLD: 0.3, CHROMATIC_ABERRATION: 25, FLARE: true, FLARE_STYLE: 'Sharp',
+        SHAKE_BURST: true,
+        PARTICLES: true, PARTICLE_STYLE: 'Sparks', PARTICLE_AMOUNT: 'High', PARTICLE_COLOR_MODE: 'Velocity-Based',
+        PARTICLE_SPEED: 80, PARTICLE_LENGTH: 70, PARTICLE_FADE: 60,
+    },
+    // Fluffy white clouds building and drifting across a blue sky
+    'Cumulus': {
+        PALETTE: 'Ice', BACKGROUND: 'Custom', BACK_COLOR: { r: 70, g: 140, b: 220 },
+        AGE_COLORS: true, AGE_COLOR_COUNT: 2, AGE_COLOR_TIME: 90,
+        AGE_COLOR_1: { r: 255, g: 255, b: 255 }, AGE_COLOR_2: { r: 200, g: 210, b: 225 },
+        SPLAT_RADIUS: 0.7, BUOYANCY: 58, CURL: 20, DENSITY_DISSIPATION: fadeRate(10), VELOCITY_DISSIPATION: 1.0,
+        FLOW_DIRECTION: 'Right', FLOW_SPEED: 5, EDGE: 'Wrap',
+        BLOOM: false, SUNRAYS: false, SHADING: true, DEPTH: 30, SPLASHES: true,
+    },
+    // Walls of sand blown sideways by a hot desert wind
+    'Sandstorm': {
+        PALETTE: 'Gold', BACKGROUND: 'Custom', BACK_COLOR: { r: 45, g: 28, b: 12 },
+        AGE_COLORS: true, AGE_COLOR_COUNT: 3, AGE_COLOR_TIME: 50,
+        AGE_COLOR_1: { r: 240, g: 200, b: 140 }, AGE_COLOR_2: { r: 200, g: 140, b: 70 }, AGE_COLOR_3: { r: 120, g: 70, b: 35 },
+        FLOW_DIRECTION: 'Right', FLOW_SPEED: 45, EDGE: 'Wrap', TURBULENCE: 60, CURL: 30, SPLAT_RADIUS: 0.5,
+        FILTER: true, BLUR: 5, BLOOM: false, SPLASHES: true,
+        PARTICLES: true, PARTICLE_STYLE: 'Dust', PARTICLE_AMOUNT: 'Ultra', PARTICLE_COLOR_MODE: 'Single Color',
+        PARTICLE_COLOR: { r: 235, g: 195, b: 130 }, PARTICLE_SIZE: 12, PARTICLE_SPEED: 60, PARTICLE_TURBULENCE: 60,
+    },
+
+    // ----- Earth -----
+    // A cave of mirrored crystal: every stroke becomes a six-sided gem that catches the light
+    'Crystal Cave': {
+        PALETTE: 'Galaxy', BACKGROUND: 'Midnight', KALEIDOSCOPE: true, KALEIDO_SEGMENTS: 6,
+        CURL: 15, SPLAT_RADIUS: 0.2, SPECULAR: true, SPECULAR_STYLE: 'Sharp', REFRACTION: 50, REFLECTION: 40,
+        SHARPEN: 30, SUNRAYS_WEIGHT: 1.0, BLOOM_INTENSITY: 0.9,
+    },
+    // Bubbling green sludge that glows under ultraviolet light
+    'Toxic Waste': {
+        PALETTE: 'Forest', BACKGROUND: 'Black', BLACKLIGHT: true, UV_MODE: 'Toxic Green', FLUORESCENCE: 70,
+        VISCOSITY: 50, BUOYANCY: 60, CURL: 20, SPLAT_RADIUS: 0.3,
+        PARTICLES: true, PARTICLE_STYLE: 'Bubbles', PARTICLE_AMOUNT: 'High', PARTICLE_COLOR_MODE: 'Single Color',
+        PARTICLE_COLOR: { r: 140, g: 255, b: 60 }, PARTICLE_SIZE: 18, PARTICLE_SPEED: 25, PARTICLE_GLOW: 60,
+    },
+    // A rainbow sheen sliding over dark water, the way oil shimmers in a puddle
+    'Oil Slick': {
+        PALETTE: 'Galaxy', BACKGROUND: 'Black', RAINBOW: true, RAINBOW_SPEED: 0.05,
+        VISCOSITY: 45, CURL: 8, DENSITY_DISSIPATION: fadeRate(15), SPLAT_RADIUS: 0.35,
+        REFLECTION: 80, SPECULAR: true, SPECULAR_STYLE: 'Glossy', REFRACTION: 20, TRANSPARENCY: 30,
+        SATURATION: 70, COLOR_VARIATION: 60, BLOOM_INTENSITY: 0.4,
+    },
+    // Golden honey: slow, heavy and glossy, sagging down the screen
+    'Honey Drip': {
+        PALETTE: 'Gold', BACKGROUND: 'Charcoal',
+        VISCOSITY: 90, GRAVITY: 30, CURL: 2, DENSITY_DISSIPATION: fadeRate(30), VELOCITY_DISSIPATION: 0.3, SPLAT_RADIUS: 0.3,
+        SHADING: true, SPECULAR: true, SPECULAR_STYLE: 'Glossy', DEPTH: 45, REFRACTION: 15, BLOOM_INTENSITY: 0.5,
+    },
+    // Glowing spores drift through a dark forest floor
+    'Forest Spores': {
+        PALETTE: 'Forest', BACKGROUND: 'Forest', SIM_MODE: 'Fireflies',
+        GLOW_INTENSITY: 25, BG_BLUR: 40, BLOOM_INTENSITY: 1.0,
+        PARTICLES: true, PARTICLE_STYLE: 'Dust', PARTICLE_AMOUNT: 'Very High', PARTICLE_COLOR_MODE: 'Single Color',
+        PARTICLE_COLOR: { r: 200, g: 255, b: 140 }, PARTICLE_SIZE: 16, PARTICLE_SPEED: 10, PARTICLE_GLOW: 60, PARTICLE_TURBULENCE: 40,
+    },
+
+    // ----- Space -----
+    // A blazing ring of gas spiralling into a black hole
+    'Event Horizon': {
+        PALETTE: 'Gold', BACKGROUND: 'Black', SIM_MODE: 'Black Hole',
+        BLOOM_INTENSITY: 1.4, BLOOM_THRESHOLD: 0.35, FLARE: true, FLARE_STYLE: 'Radial', CONTRAST: 62, TRAILS: true,
+        PARTICLES: true, PARTICLE_STYLE: 'Trails', PARTICLE_AMOUNT: 'High', PARTICLE_COLOR_MODE: 'Temperature-Based',
+    },
+    // Clouds of glowing gas where new stars are born
+    'Star Nursery': {
+        PALETTE: 'Galaxy', BACKGROUND: 'Nebula', SIM_MODE: 'Nebula',
+        BG_BLUR: 50, GLOW_INTENSITY: 30, GLOW_RADIUS: 70, BLOOM_INTENSITY: 1.0,
+        PARTICLES: true, PARTICLE_STYLE: 'Points', PARTICLE_AMOUNT: 'High', PARTICLE_COLOR_MODE: 'Single Color',
+        PARTICLE_COLOR: { r: 255, g: 255, b: 255 }, PARTICLE_SIZE: 9, PARTICLE_SPEED: 5, PARTICLE_FADE: 5, PARTICLE_GLOW: 60,
+    },
 };
+
+// How the built-in presets are grouped in the gallery, in order
+const PRESET_GROUPS = [
+    { label: 'Originals', names: ['Default', 'Aurora Dream', 'Lava Lamp', 'Neon Party', 'Ink on Paper', 'Starry Galaxy',
+        'Molten Gold', 'Abyss', 'Mandala', 'Storm Cell', 'Pixel Arcade', 'Watercolor', 'Supernova', 'Mercury', 'RGB Swirls'] },
+    { label: 'Classic', names: ['Classic Silk', 'Classic Neon', 'Classic Ink', 'Classic Storm', 'Classic Haze'] },
+    { label: 'Water', names: ['Calm Water', 'Ocean Waves', 'Waterfall', 'Maelstrom', 'Lagoon', 'Steam', 'Morning Mist',
+        'Frost', 'Snowfall', 'Monsoon', 'Bioluminescent Tide'] },
+    { label: 'Fire', names: ['Wildfire', 'Lava Flow', 'Embers', 'Candlelight', 'Volcano', 'Sunspot', 'Blue Flame'] },
+    { label: 'Air and sky', names: ['Smoke', 'Northern Sky', 'Twister', 'Electric Arc', 'Cumulus', 'Sandstorm'] },
+    { label: 'Earth', names: ['Crystal Cave', 'Toxic Waste', 'Oil Slick', 'Honey Drip', 'Forest Spores'] },
+    { label: 'Space', names: ['Event Horizon', 'Star Nursery'] },
+];
 
 const PRESET_SPACES = 10;   // how many presets of your own fit before one has to be replaced
 
@@ -4251,7 +4562,7 @@ const platform = window.RipplNative;
 
 const CAPTURE_SIZES = { 'Standard (720p)': 720, 'High (1080p)': 1080, 'Maximum (1440p)': 1440 };
 const SIM_RESOLUTIONS = { '32': 32, '64': 64, '128': 128, '256': 256 };
-const deviceSettings = { HAPTICS: true, KEEP_AWAKE: false, WALLPAPER_MIC: false };
+const deviceSettings = { HAPTICS: true, KEEP_AWAKE: false, WALLPAPER_MIC: false, RANDOM_START: true };
 const DEVICE_CHOICES = {
     PERFORMANCE_MODE: Object.keys(PERFORMANCE_MODES),
     FPS_LIMIT: Object.keys(FPS_LIMITS),
@@ -4265,7 +4576,8 @@ const DEVICE_KEYS = Object.keys(DEVICE_CHOICES).concat(['RENDER_SCALE', 'ADAPTIV
 const deviceStore = { saved: null, timer: 0 };
 
 function deviceSnapshot () {
-    const out = { HAPTICS: deviceSettings.HAPTICS, KEEP_AWAKE: deviceSettings.KEEP_AWAKE, WALLPAPER_MIC: deviceSettings.WALLPAPER_MIC };
+    const out = { HAPTICS: deviceSettings.HAPTICS, KEEP_AWAKE: deviceSettings.KEEP_AWAKE, WALLPAPER_MIC: deviceSettings.WALLPAPER_MIC,
+        RANDOM_START: deviceSettings.RANDOM_START };
     DEVICE_KEYS.forEach(k => { out[k] = config[k]; });
     return JSON.stringify(out);
 }
@@ -4320,6 +4632,7 @@ function loadDeviceSettings () {
         if (typeof stored.HAPTICS === 'boolean') deviceSettings.HAPTICS = stored.HAPTICS;
         if (typeof stored.KEEP_AWAKE === 'boolean') deviceSettings.KEEP_AWAKE = stored.KEEP_AWAKE;
         if (typeof stored.WALLPAPER_MIC === 'boolean') deviceSettings.WALLPAPER_MIC = stored.WALLPAPER_MIC;
+        if (typeof stored.RANDOM_START === 'boolean') deviceSettings.RANDOM_START = stored.RANDOM_START;
     }
     if (WALLPAPER_MODE) {
         // A wallpaper runs all day behind everything else, so it stays light on the battery
@@ -5063,6 +5376,9 @@ function buildTabs () {
           help: 'A light vibration when you tap a control.',
           get: () => deviceSettings.HAPTICS,
           set: v => { deviceSettings.HAPTICS = v; platform.setHaptics(v); } }] : []),
+        { type: 'toggle', label: 'Random look at start',
+          help: 'Opens with a different built-in preset every time. When off, RIPPL Studio reopens the last preset you used.',
+          get: () => deviceSettings.RANDOM_START, set: v => { deviceSettings.RANDOM_START = v; } },
         { type: 'toggle', label: 'Keep the screen on',
           help: 'Stops the screen from dimming or locking while RIPPL Studio is open.',
           get: () => deviceSettings.KEEP_AWAKE, set: setKeepAwake },
@@ -5133,6 +5449,7 @@ function startUI () {
         ],
         presets: {
             names: presetNames,
+            groups: () => PRESET_GROUPS,
             current: () => presetState.current,
             isBuiltin,
             preview: presetPreview,
