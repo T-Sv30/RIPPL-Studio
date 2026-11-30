@@ -84,6 +84,21 @@
             .catch(() => shareFile(blob, filename, 'RIPPL Studio'));   // older Android: hand it to the share sheet
     }
 
+    // Saves a recorded video, like saveImage: to the gallery (Movies) in the app, through the
+    // share sheet on iPhone, as a download in other browsers
+    function saveVideo (blob, filename) {
+        if (!isNative && isIOS) return shareFile(blob, filename, 'RIPPL Studio');
+        if (!isNative) {
+            download(blob, filename);
+            return Promise.resolve('downloaded');
+        }
+        const mime = String(blob.type || 'video/mp4').split(';')[0];
+        return blobToBase64(blob)
+            .then(data => call('RipplDevice', 'saveVideo', { data, name: filename, mime }))
+            .then(() => 'saved')
+            .catch(() => shareFile(blob, filename, 'RIPPL Studio'));
+    }
+
     function shareFile (blob, filename, title) {
         if (isNative) {
             return writeCacheFile(blob, filename)
@@ -236,6 +251,7 @@
         haptic,
         setHaptics (on) { hapticsEnabled = !!on; },
         saveImage,
+        saveVideo,
         shareFile,
         canShare,
         onBack,

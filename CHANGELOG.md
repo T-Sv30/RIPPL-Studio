@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Changes
+- **Record video** (System › Capture): records 5, 10 or 15 seconds of the fluid while you paint, with every filter, echo and particle, and none of the controls. A soft motion blur keeps fast swirls smooth (it can be switched off). Videos save to your gallery in the app (Movies › RIPPL Studio), open the share sheet on iPhone, and download in other browsers.
+- **Type into the fluid** (Layers › Text): the keyboard comes up and every letter you type splashes into the fluid in its own color, typewriter style, then swirls away. Enter starts a new line; Done, Back or Esc stops. On a computer the keys type straight in while it is on.
 - **Color can last as long as you like.** Physics › Fluid › Fade time now runs past 3 seconds up to a minute, and all the way up the color never fades, as in the original fluid simulation. Every preset and scene looks exactly as before.
 
 ### Fixes

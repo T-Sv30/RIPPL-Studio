@@ -21,8 +21,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 
 /**
- * Small device features the web layer can't reach by itself: saving an image straight to the
- * gallery and keeping the screen on. Called from native.js as "RipplDevice".
+ * Small device features the web layer can't reach by itself: saving an image or video straight
+ * to the gallery and keeping the screen on. Called from native.js as "RipplDevice".
  */
 @CapacitorPlugin(name = "RipplDevice")
 public class RipplDevicePlugin extends Plugin {
@@ -34,10 +34,31 @@ public class RipplDevicePlugin extends Plugin {
      */
     @PluginMethod
     public void saveImage(PluginCall call) {
+        saveMedia(call, call.getString("name", "rippl.png"), "image/png",
+                MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                Environment.DIRECTORY_PICTURES, "image");
+    }
+
+    /**
+     * Saves a base64 video (MP4 or WebM, recorded in the web layer) into Movies/RIPPL Studio,
+     * the same way as saveImage.
+     */
+    @PluginMethod
+    public void saveVideo(PluginCall call) {
+        String mime = call.getString("mime", "video/mp4");
+        if (!"video/mp4".equals(mime) && !"video/webm".equals(mime)) {
+            call.reject("Only MP4 and WebM videos can be saved");
+            return;
+        }
+        saveMedia(call, call.getString("name", "video/webm".equals(mime) ? "rippl.webm" : "rippl.mp4"), mime,
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                Environment.DIRECTORY_MOVIES, "video");
+    }
+
+    private void saveMedia(PluginCall call, String name, String mime, Uri collection, String folder, String kind) {
         String data = call.getString("data");
-        String name = call.getString("name", "rippl.png");
         if (data == null || data.isEmpty()) {
-            call.reject("No image data was provided");
+            call.reject("No " + kind + " data was provided");
             return;
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -51,31 +72,31 @@ public class RipplDevicePlugin extends Plugin {
             byte[] bytes = Base64.decode(data, Base64.DEFAULT);
 
             ContentValues values = new ContentValues();
-            values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
-            values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
-            values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/RIPPL Studio");
-            values.put(MediaStore.Images.Media.IS_PENDING, 1);
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, folder + "/RIPPL Studio");
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
 
-            uri = resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
+            uri = resolver.insert(collection, values);
             if (uri == null) {
-                throw new IOException("The gallery did not accept a new image");
+                throw new IOException("The gallery did not accept a new " + kind);
             }
             try (OutputStream out = resolver.openOutputStream(uri)) {
                 if (out == null) {
-                    throw new IOException("The new image could not be opened for writing");
+                    throw new IOException("The new " + kind + " could not be opened for writing");
                 }
                 out.write(bytes);
             }
 
             ContentValues done = new ContentValues();
-            done.put(MediaStore.Images.Media.IS_PENDING, 0);
+            done.put(MediaStore.MediaColumns.IS_PENDING, 0);
             resolver.update(uri, done, null, null);
 
             JSObject result = new JSObject();
             result.put("uri", uri.toString());
             call.resolve(result);
         } catch (Exception e) {
-            // Don't leave a half-written image behind
+            // Don't leave a half-written file behind
             if (uri != null) {
                 try {
                     resolver.delete(uri, null, null);
@@ -83,7 +104,7 @@ public class RipplDevicePlugin extends Plugin {
                     // Nothing more can be done; the original error is what matters
                 }
             }
-            call.reject("The image could not be saved", e);
+            call.reject("The " + kind + " could not be saved", e);
         }
     }
 

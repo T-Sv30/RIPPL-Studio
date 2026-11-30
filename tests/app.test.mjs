@@ -1519,6 +1519,239 @@ describe('iPhone', () => {
     });
 });
 
+// A browser that can record the canvas. types: what MediaRecorder says it can make
+function fakeRecorder ({ types = ['video/mp4', 'video/webm'] } = {}) {
+    const w = app.window;
+    const made = [];
+    w.URL.createObjectURL = blob => { made.downloads.push(blob); return 'blob:video'; };
+    w.URL.revokeObjectURL = () => {};
+    made.downloads = [];
+    w.HTMLCanvasElement.prototype.captureStream = function (fps) { return { fps }; };
+    w.MediaRecorder = class {
+        constructor (stream, options) {
+            this.stream = stream;
+            this.options = options;
+            this.state = 'inactive';
+            made.push(this);
+        }
+        static isTypeSupported (type) { return types.some(t => type.split(';')[0] === t); }
+        start (slice) { this.state = 'recording'; this.slice = slice; }
+        stop () {
+            this.state = 'inactive';
+            this.ondataavailable({ data: new w.Blob(['frames'], { type: this.options.mimeType }) });
+            this.onstop();
+        }
+    };
+    return made;
+}
+
+const button = label => {
+    const b = app.$$('.rs-body .rs-btn').find(el => el.textContent === label);
+    assert.ok(b, 'button "' + label + '" exists');
+    return b;
+};
+
+describe('video recording', () => {
+    const calls = (plugin, method) => app.nativeCalls.filter(c => c.plugin === plugin && c.method === method);
+    const wait = async () => { for (let i = 0; i < 5; i++) await app.settle(); };
+
+    test('records the chosen length, then saves an MP4 to the gallery', async () => {
+        start({ native: true, storage: WELCOMED });
+        const made = fakeRecorder();
+        openTab('System', 'Capture');
+        app.click(row('Video length').querySelector('.rs-chip:nth-child(1)'));   // 5 s
+        app.click(button('Record video'));
+        assert.equal(made.length, 1);
+        assert.equal(made[0].options.mimeType.split(';')[0], 'video/mp4');
+        assert.equal(made[0].stream.fps, 30);
+        assert.equal(made[0].state, 'recording');
+        assert.equal(app.run('RipplUI.isOpen()'), false, 'the controls close so the fluid can be painted');
+        assert.equal(app.$('.live-bar.rec .live-text').textContent, 'Recording · 5 s');
+        app.frames(10);   // 3 s at the harness's 300 ms a frame
+        assert.equal(made[0].state, 'recording');
+        assert.match(app.$('.live-bar.rec .live-text').textContent, /^Recording · [23] s$/);
+        app.frames(8);
+        assert.equal(made[0].state, 'inactive', 'stops by itself at the chosen length');
+        assert.equal(app.$('.live-bar.rec'), null);
+        await wait();
+        const [save] = calls('RipplDevice', 'saveVideo');
+        assert.ok(save, 'asked the app to save the video');
+        assert.match(save.options.name, /^rippl-\d{8}-\d{6}\.mp4$/);
+        assert.equal(save.options.mime, 'video/mp4');
+        assert.ok(save.options.data.length > 0);
+        assert.equal(app.$('#toast').textContent, 'Video saved to your gallery');
+        assert.deepEqual(app.errors, []);
+    });
+
+    test('Stop saves straight away, and WebM is used where MP4 is not offered', async () => {
+        start({ native: true, storage: WELCOMED });
+        const made = fakeRecorder({ types: ['video/webm'] });
+        app.run('startRecording()');
+        assert.equal(made[0].options.mimeType.split(';')[0], 'video/webm');
+        app.frames(2);
+        app.click(app.$('.live-bar.rec .live-button'));
+        assert.equal(made[0].state, 'inactive');
+        await wait();
+        const [save] = calls('RipplDevice', 'saveVideo');
+        assert.match(save.options.name, /\.webm$/);
+        assert.equal(save.options.mime, 'video/webm');
+    });
+
+    test('motion blur is borrowed for the video only, and never changes the look', () => {
+        start({ storage: WELCOMED });
+        fakeRecorder();
+        const before = app.run('JSON.stringify(snapshotValues())');
+        assert.equal(app.run('config.MOTION'), false);
+        assert.ok(!app.run('postKeywords()').includes('MOTION'));
+        app.run('startRecording()');
+        app.frames(2);
+        assert.ok(app.run('postKeywords()').includes('MOTION'), 'echoes soften the recording');
+        assert.equal(app.run('config.MOTION'), false, 'the setting itself is untouched');
+        app.run('stopRecording()');
+        assert.ok(!app.run('postKeywords()').includes('MOTION'));
+        assert.equal(app.run('JSON.stringify(snapshotValues())'), before, 'nothing for undo or presets to pick up');
+        app.run("config.VIDEO_BLUR = false");
+        app.run('startRecording()');
+        assert.ok(!app.run('postKeywords()').includes('MOTION'), 'off when switched off');
+        app.run('stopRecording()');
+    });
+
+    test('leaving the app saves what was recorded', async () => {
+        start({ native: true, storage: WELCOMED });
+        const made = fakeRecorder();
+        app.run('startRecording()');
+        app.frames(2);
+        Object.defineProperty(app.document, 'visibilityState', { value: 'hidden', configurable: true });
+        app.document.dispatchEvent(new app.window.Event('visibilitychange'));
+        assert.equal(made[0].state, 'inactive');
+        await wait();
+        assert.equal(calls('RipplDevice', 'saveVideo').length, 1);
+    });
+
+    test('a browser that cannot record says so', () => {
+        start({ storage: WELCOMED });
+        openTab('System', 'Capture');
+        assert.equal(button('Record video').getAttribute('aria-disabled'), 'true');
+        app.run('startRecording()');
+        assert.match(app.$('#toast').textContent, /isn’t available/);
+        assert.equal(app.run('isRecording()'), false);
+        assert.deepEqual(app.errors, []);
+    });
+
+    test('in a browser the video downloads, and on iPhone it goes to the share sheet', async () => {
+        start({ storage: WELCOMED });
+        const made = fakeRecorder();
+        app.run('startRecording()');
+        app.run('stopRecording()');
+        await wait();
+        assert.equal(made.downloads.length, 1);
+        assert.equal(made.downloads[0].type, 'video/mp4');
+        assert.equal(app.$('#toast').textContent, 'Video saved');
+        app.close();
+
+        start({ ios: true, share: true, storage: WELCOMED });
+        fakeRecorder({ types: ['video/mp4'] });
+        app.run('startRecording()');
+        app.run('stopRecording()');
+        await wait();
+        assert.equal(app.shared.length, 1);
+        assert.match(app.shared[0].files[0].name, /\.mp4$/);
+    });
+});
+
+describe('typing into the fluid', () => {
+    const typeInto = value => {
+        const input = app.$('.type-input');
+        input.value = value;
+        input.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+    };
+    const key = k => app.window.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: k, bubbles: true }));
+    const pending = () => JSON.parse(app.run('JSON.stringify(typing.pending)'));
+
+    test('opens the keyboard, and each letter typed splashes into the fluid', () => {
+        start({ storage: WELCOMED });
+        openTab('Layers', 'Text');
+        app.click(button('Type into the fluid'));
+        assert.equal(app.document.activeElement, app.$('.type-input'), 'the keyboard comes up');
+        assert.equal(app.run('RipplUI.isOpen()'), false);
+        assert.ok(app.$('.live-bar.typing'));
+        typeInto('Hi');
+        const letters = pending();
+        assert.deepEqual(letters.map(l => l.ch), ['H', 'i']);
+        assert.ok(letters[1].x > letters[0].x, 'typewriter order');
+        assert.equal(letters[0].y, letters[1].y);
+        letters.forEach(l => assert.ok(Math.max(l.color.r, l.color.g, l.color.b) > 0.99, 'each in a full-strength color'));
+        app.frames(1);
+        assert.equal(pending().length, 0, 'poured in on the next frame');
+        assert.ok(app.run('typing.texture'), 'drawn into a texture the fluid reads');
+        assert.deepEqual(app.errors, []);
+    });
+
+    test('works while frozen too', () => {
+        start({ storage: WELCOMED });
+        app.run('config.PAUSED = true');
+        app.run('startTyping()');
+        typeInto('a');
+        app.frames(1);
+        assert.equal(pending().length, 0);
+        assert.deepEqual(app.errors, []);
+    });
+
+    test('spaces, backspace and Enter move the cursor like a typewriter', () => {
+        start({ storage: WELCOMED });
+        app.run('startTyping()');
+        const x0 = app.run('typing.x');
+        typeInto('ab');
+        const afterTwo = app.run('typing.x');
+        assert.ok(afterTwo > x0);
+        typeInto('a');
+        assert.ok(app.run('typing.x') < afterTwo, 'backspace steps back');
+        const y0 = app.run('typing.y');
+        app.$('.type-input').dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        assert.ok(app.run('typing.y') > y0, 'Enter starts a new line');
+        assert.equal(app.run('typing.x'), x0);
+        typeInto('a ');
+        assert.equal(pending().filter(l => l.ch === ' ').length, 0, 'a space only moves along');
+    });
+
+    test('a keyboard that composes whole words still gives one splash per letter', () => {
+        start({ storage: WELCOMED });
+        app.run('startTyping()');
+        const input = app.$('.type-input');
+        input.dispatchEvent(new app.window.Event('compositionstart'));
+        ['h', 'he', 'hel', 'hell', 'hello'].forEach(typeInto);
+        input.dispatchEvent(new app.window.Event('compositionend'));
+        assert.deepEqual(pending().map(l => l.ch).join(''), 'hello');
+    });
+
+    test('a computer keyboard types instead of using shortcuts, and Esc stops', () => {
+        start({ storage: WELCOMED });
+        app.run('startTyping()');
+        app.$('.type-input').blur();   // clicked on the fluid with the mouse
+        const palette = app.run('config.PALETTE');
+        key('r');
+        key('c');
+        assert.deepEqual(pending().map(l => l.ch), ['r', 'c']);
+        assert.equal(app.run('config.PALETTE'), palette, 'R and C did not act as shortcuts');
+        key('Escape');
+        assert.equal(app.run('typing.on'), false);
+        assert.equal(app.$('.live-bar.typing'), null);
+        key('c');
+        assert.equal(pending().length, 2, 'keys are shortcuts again');
+    });
+
+    test('Back and Done stop typing', () => {
+        start({ storage: WELCOMED });
+        app.run('startTyping()');
+        assert.equal(app.run('RipplUI.handleBack()'), true);
+        assert.equal(app.run('typing.on'), false);
+        app.run('startTyping()');
+        app.click(app.$('.live-bar.typing .live-button'));
+        assert.equal(app.run('typing.on'), false);
+        assert.notEqual(app.document.activeElement, app.$('.type-input'));
+    });
+});
+
 describe('saved images', () => {
     const wait = async () => { for (let i = 0; i < 5; i++) await app.settle(); };
     // Records where the screen filters draw: null is the screen, anything else is an image
