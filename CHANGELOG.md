@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- **No more seams with Wrap edges.** With Edges set to Wrap, Pull, Swirl, Attract, Repel and Vortex left a hard cross of straight lines half a screen from your finger, and large splats left a faint crease there. Effects now blend smoothly across the whole screen.
+
 ## 1.0.8
 
 ### Changes

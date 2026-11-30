@@ -5764,6 +5764,16 @@ const sunraysShader = compileShader(gl.FRAGMENT_SHADER, `
 // The batch size respects the device's uniform limit.
 const SPLAT_BATCH = Math.max(1, Math.min(16, Math.floor(((gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) || 64) - 6) / 2)));
 
+// With Wrap edges, a splat has a copy beyond every edge. Using only the copy nearest each pixel
+// leaves a hard seam half a screen from the splat, where the nearest copy switches sides.
+// Adding the nearest and the next copy along each axis keeps the falloff continuous everywhere.
+// Each function is plain arithmetic, so the tests can run this exact code (tests/app.test.mjs).
+const WRAP_GLSL = `
+    float wrapNear (float t) { return t - floor(t + 0.5); }
+    float wrapNext (float a) { return a < 0.0 ? a + 1.0 : a - 1.0; }
+    float wrapGauss (float t, float s, float r) { float a = wrapNear(t) * s; float b = wrapNext(wrapNear(t)) * s; return exp(-a * a / r) + exp(-b * b / r); }
+`;
+
 const splatShader = compileShader(gl.FRAGMENT_SHADER, `
     precision highp float;
     precision highp sampler2D;
@@ -5775,15 +5785,20 @@ const splatShader = compileShader(gl.FRAGMENT_SHADER, `
     uniform int count;
     uniform vec3 points[BATCH];   // x, y, radius
     uniform vec3 colors[BATCH];
-
+    ${WRAP_GLSL}
     void main () {
         vec3 sum = vec3(0.0);
         for (int i = 0; i < BATCH; i++) {
             if (i >= count) break;
             vec2 p = vUv - points[i].xy;
-            if (wrap > 0.5) p -= floor(p + 0.5);   // Wrap edges: use the nearest copy across the seam
-            p.x *= aspectRatio;
-            sum += exp(-dot(p, p) / points[i].z) * colors[i];
+            float r = points[i].z;
+            if (wrap > 0.5) {
+                // Wrap edges: the Gaussian splits into x and y, so the four nearby copies add up as a product
+                sum += wrapGauss(p.x, aspectRatio, r) * wrapGauss(p.y, 1.0, r) * colors[i];
+            } else {
+                p.x *= aspectRatio;
+                sum += exp(-dot(p, p) / r) * colors[i];
+            }
         }
         // The dye's fourth channel carries its age (see the advection shader); new color adds none
         vec4 base = texture2D(uTarget, vUv);
@@ -6138,27 +6153,35 @@ const pointForceShader = compileShader(gl.FRAGMENT_SHADER, `
     uniform int count;
     uniform vec3 points[BATCH];   // x, y, radius
     uniform vec3 params[BATCH];
-
+    ${WRAP_GLSL}
     void main () {
         vec2 add = vec2(0.0);
         vec2 off = vec2(0.0);
         float keep = 1.0;
         for (int i = 0; i < BATCH; i++) {
             if (i >= count) break;
-            vec2 d = vUv - points[i].xy;
-            if (wrap > 0.5) d -= floor(d + 0.5);
-            d.x *= aspectRatio;
-            float r = length(d);
-            float g = exp(-dot(d, d) / points[i].z);
-            vec2 dir = r > 1e-5 ? d / r : vec2(0.0);
-            vec3 q = params[i];
-            if (mode < 0.5) {
-                add += (dir * q.x + vec2(-dir.y, dir.x) * q.y) * g;
-                keep *= 1.0 - q.z * g;
-            } else {
-                off += dir * q.x * g;
-                keep *= 1.0 - q.y * g;
+            vec2 d0 = vUv - points[i].xy;
+            vec2 nearest = d0, next = d0;
+            if (wrap > 0.5) {
+                nearest = vec2(wrapNear(d0.x), wrapNear(d0.y));
+                next = vec2(wrapNext(nearest.x), wrapNext(nearest.y));
             }
+            vec3 q = params[i];
+            float total = 0.0;
+            // Wrap edges: the nearest and next copy along each axis, so nothing switches abruptly
+            for (int k = 0; k < 4; k++) {
+                if (k > 0 && wrap < 0.5) break;
+                vec2 d = vec2(k == 1 || k == 3 ? next.x : nearest.x, k >= 2 ? next.y : nearest.y);
+                d.x *= aspectRatio;
+                float r = length(d);
+                float g = exp(-dot(d, d) / points[i].z);
+                vec2 dir = r > 1e-5 ? d / r : vec2(0.0);
+                if (mode < 0.5) add += (dir * q.x + vec2(-dir.y, dir.x) * q.y) * g;
+                else off += dir * q.x * g;
+                total += g;
+            }
+            total = min(total, 1.0);
+            keep *= 1.0 - (mode < 0.5 ? q.z : q.y) * total;
         }
         if (mode < 0.5) {
             vec4 c = texture2D(uTarget, vUv);

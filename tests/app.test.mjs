@@ -1499,3 +1499,58 @@ describe('iPhone', () => {
         assert.deepEqual(app.errors, []);
     });
 });
+
+describe('wrap edges', () => {
+    // Runs the shaders' own wrap helpers (WRAP_GLSL in script.js) as JavaScript, since there is no GPU here
+    function wrapHelpers () {
+        const glsl = read('script.js').match(/const WRAP_GLSL = `([\s\S]*?)`;/)[1];
+        const js = glsl
+            .replace(/float (\w+) \(([^)]*)\)/g, (m, name, args) => 'function ' + name + ' (' + args.replace(/float /g, '') + ')')
+            .replace(/float /g, 'let ')
+            .replace(/\b(floor|exp)\(/g, 'Math.$1(');
+        return new Function(js + '; return { wrapNear, wrapNext, wrapGauss };')();
+    }
+    const { wrapNear, wrapNext, wrapGauss } = wrapHelpers();
+    // A large, soft effect on a tall phone screen: still felt half a screen away
+    const s = 0.5, r = 0.05;
+    const g = a => Math.exp(-(a * s) * (a * s) / r);
+    // How hard a touch gesture (Repel, Attract, Pull, Vortex) pushes sideways at distance t, as the shader adds it up
+    const pushNearestOnly = t => { const a = wrapNear(t); return Math.sign(a) * g(a); };
+    const push = t => { const a = wrapNear(t), b = wrapNext(a); return Math.sign(a) * g(a) + Math.sign(b) * g(b); };
+    // Skips the effect's own centre, where a push away from it changes direction by design
+    const biggestJump = f => {
+        let jump = 0;
+        for (let t = -1; t < 1; t += 0.0005)
+            if (Math.abs(wrapNear(t)) > 0.01) jump = Math.max(jump, Math.abs(f(t + 0.0005) - f(t)));
+        return jump;
+    };
+
+    test('a touch gesture pushes smoothly across the screen, with no seam half a screen away', () => {
+        // The old way, nearest copy only, flips the push where that copy switches sides
+        assert.ok(biggestJump(pushNearestOnly) > 0.4, 'the check can see the old seam');
+        assert.ok(biggestJump(push) < 0.01);
+        assert.ok(Math.abs(push(0.5 - 1e-6) - push(0.5 + 1e-6)) < 1e-4);
+    });
+
+    test('a splat fades smoothly across the screen', () => {
+        assert.ok(biggestJump(t => wrapGauss(t, s, r)) < 0.002);
+    });
+
+    test('the falloff repeats with the screen and looks the same either side of the splat', () => {
+        for (const t of [0, 0.1, 0.37, 0.5, 0.82]) {
+            assert.ok(Math.abs(wrapGauss(t, s, r) - wrapGauss(t + 1, s, r)) < 1e-9);
+            assert.ok(Math.abs(wrapGauss(t, s, r) - wrapGauss(-t, s, r)) < 1e-9);
+        }
+    });
+
+    test('small splats look as they always did', () => {
+        const small = 0.001;
+        for (const t of [0, 0.01, 0.03]) assert.ok(Math.abs(wrapGauss(t, s, small) - Math.exp(-(t * s) * (t * s) / small)) < 1e-9);
+    });
+
+    test('both splat shaders use the seamless wrap', () => {
+        const src = read('script.js');
+        assert.equal((src.match(/\$\{WRAP_GLSL\}/g) || []).length, 2);
+        assert.doesNotMatch(src, /[pd] -= floor\([pd] \+ 0\.5\)/);
+    });
+});
