@@ -1953,3 +1953,30 @@ describe('wrap edges', () => {
         assert.doesNotMatch(src, /[pd] -= floor\([pd] \+ 0\.5\)/);
     });
 });
+
+describe('color that lasts', () => {
+    test('slow fades get a brightness limit, so painting never turns the screen white', () => {
+        start({ storage: WELCOMED });
+        const cap = rate => app.run('dyeCapFor(' + rate + ')');
+        assert.equal(cap(app.run('config.DENSITY_DISSIPATION')), 0, 'Default fades fast enough to need no limit');
+        assert.equal(cap(app.run('pctFadeTo(80)')), 0, 'nor does anything up to 3 s');
+        assert.equal(cap(0), 1, 'Never fading: color tops out at full strength');
+        assert.ok(cap(app.run('pctFadeTo(99)')) < 1.3, 'a minute-long fade is limited almost as much');
+        assert.ok(cap(0.2) < cap(0.5) && cap(0.5) < cap(0.85), 'the limit eases off as fading speeds up');
+
+        // The same rule as the shader: above the limit the color is scaled down whole
+        const limit = (c, k) => { const m = Math.max(...c); return m > k ? c.map(v => v * k / m) : c; };
+        let paint = [0, 0, 0];
+        for (let i = 0; i < 50; i++) paint = limit(paint.map((v, j) => v + [0, 1.5, 1.5][j]), cap(0));
+        assert.deepEqual(paint, [0, 1, 1], 'cyan stroke after stroke stays cyan instead of piling up');
+        for (let i = 0; i < 20; i++) paint = limit(paint.map((v, j) => v + [1.5, 0, 0][j]), cap(0));
+        assert.ok(paint[0] > 0.99 && paint[1] < 0.2, 'painting red over it gradually replaces the cyan: ' + paint.map(v => v.toFixed(2)));
+    });
+
+    test('the limit is in the shader that moves the color, and velocity is never limited', () => {
+        const src = read('script.js');
+        assert.match(src, /if \(peak > dyeCap\) result \*= dyeCap \/ peak;/);
+        assert.match(src, /uniforms\.dyeCap, 0\);\s+\/\/ velocity is never limited/);
+        assert.match(src, /uniforms\.dyeCap, dyeCapFor\(dyeDissipation\)\)/);
+    });
+});

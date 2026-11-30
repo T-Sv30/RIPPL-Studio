@@ -740,6 +740,12 @@ const pctFadeFrom = d => {
     if (sec <= 3) return Math.max(0, (sec - 0.2) / 2.8 * FADE_KNEE);
     return Math.min(99, FADE_KNEE + (99 - FADE_KNEE) * Math.log(sec / 3) / Math.log(FADE_LONG / 3));
 };
+// How bright dye may get when it lasts longer than about 3.3 s (rate below 0.9): from 1 for color
+// that never fades up to 5 near that. Faster fades, up to the original 3 s default, never pile up,
+// so they get no limit (0) and look exactly as before.
+const DYE_CAP_RATE = 0.9;
+const dyeCapFor = rate => (rate >= DYE_CAP_RATE ? 0 : 1 + 4 * Math.max(0, rate) / DYE_CAP_RATE);
+
 const formatFade = p => {
     const sec = fadeSeconds(p);
     if (!isFinite(sec)) return 'Never';
@@ -6594,6 +6600,7 @@ const advectionShader = compileShader(gl.FRAGMENT_SHADER, `
     uniform vec2 dyeTexelSize;
     uniform float dt;
     uniform float dissipation;
+    uniform float dyeCap;       // brightest the dye may get (keeping its hue); 0 = no limit
     uniform float ageStep;      // seconds the dye ages this step; 0 when advecting velocity
     uniform float ageColors;    // 1 = recolor the dye by its age
     uniform float ageSpan;      // seconds from the first color to the last one
@@ -6637,6 +6644,12 @@ const advectionShader = compileShader(gl.FRAGMENT_SHADER, `
                 tint = mix(tint, ageTints[i], smoothstep(0.5 - ageSoft, 0.5 + ageSoft, f));
             }
             result.rgb = tint * amount;
+        }
+        // Color that lasts a long time would otherwise pile up until the screen turns white;
+        // above the limit it is scaled down whole, so new strokes mix with and replace old paint
+        if (dyeCap > 0.0) {
+            float peak = max(result.r, max(result.g, result.b));
+            if (peak > dyeCap) result *= dyeCap / peak;
         }
         float decay = 1.0 + dissipation * dt;
         gl_FragColor = result / decay;
@@ -7668,6 +7681,7 @@ function step (dt) {
     const flowScale = pctSpeedTo(config.FLOW_STRENGTH);
     gl.uniform1f(advectionProgram.uniforms.dt, dt * flowScale);
     gl.uniform1f(advectionProgram.uniforms.dissipation, config.VELOCITY_DISSIPATION / Math.max(flowScale, 0.05));
+    gl.uniform1f(advectionProgram.uniforms.dyeCap, 0);   // velocity is never limited
     gl.uniform1f(advectionProgram.uniforms.ageStep, 0);
     gl.uniform1f(advectionProgram.uniforms.ageColors, 0);
     blit(velocity.write);
@@ -7677,7 +7691,9 @@ function step (dt) {
         gl.uniform2f(advectionProgram.uniforms.dyeTexelSize, dye.texelSizeX, dye.texelSizeY);
     gl.uniform1i(advectionProgram.uniforms.uVelocity, velocity.read.attach(0));
     gl.uniform1i(advectionProgram.uniforms.uSource, dye.read.attach(1));
-    gl.uniform1f(advectionProgram.uniforms.dissipation, (config.TRAILS ? config.DENSITY_DISSIPATION * 0.12 : config.DENSITY_DISSIPATION) / Math.max(flowScale, 0.05));
+    const dyeDissipation = (config.TRAILS ? config.DENSITY_DISSIPATION * 0.12 : config.DENSITY_DISSIPATION) / Math.max(flowScale, 0.05);
+    gl.uniform1f(advectionProgram.uniforms.dissipation, dyeDissipation);
+    gl.uniform1f(advectionProgram.uniforms.dyeCap, dyeCapFor(dyeDissipation));
     // The dye ages as it flows, and can be recolored by that age
     gl.uniform1f(advectionProgram.uniforms.ageStep, dt);
     gl.uniform1f(advectionProgram.uniforms.ageColors, config.AGE_COLORS ? 1 : 0);

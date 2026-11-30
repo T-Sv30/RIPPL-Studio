@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- **No more white-out with long-lasting color.** With Fade time turned up (or set to Never), or on presets whose color lingers (Classic Ink, Honey Drip, Lava Flow, Frost and others), painting kept piling color on top of color until the screen turned solid white or harsh cyan. Color now stops getting brighter once it is at full strength, so new strokes mix with and replace old paint instead. Fades of up to 3 seconds, including Default, look exactly as before.
+
 ## 1.0.10
 
 ### Changes
