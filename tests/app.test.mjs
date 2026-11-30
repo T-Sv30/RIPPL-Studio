@@ -637,6 +637,7 @@ describe('presets', () => {
             'Molten Gold', 'Abyss', 'Mandala', 'Storm Cell', 'Pixel Arcade', 'Watercolor', 'Supernova', 'Mercury',
             'RGB Swirls', 'Classic Silk', 'Classic Neon', 'Classic Ink', 'Classic Storm', 'Classic Haze',
             'Smoke', 'Calm Water', 'Wildfire',
+            'Ocean Waves', 'Waterfall', 'Maelstrom', 'Lagoon', 'Steam', 'Morning Mist', 'Frost', 'Snowfall', 'Monsoon', 'Bioluminescent Tide', 'Lava Flow', 'Embers', 'Candlelight', 'Volcano', 'Sunspot', 'Blue Flame', 'Northern Sky', 'Twister', 'Electric Arc', 'Cumulus', 'Sandstorm', 'Crystal Cave', 'Toxic Waste', 'Oil Slick', 'Honey Drip', 'Forest Spores', 'Event Horizon', 'Star Nursery',
         ]);
         const seen = new Set();
         builtin.forEach(name => {

@@ -3,9 +3,14 @@
 ## Unreleased
 
 ### Changes
-- **Eight new built-in presets.**
+- **Thirty-six new built-in presets.**
   - **The Classic pack**, made only from the settings of the original fluid simulation RIPPL Studio grew from, in full-spectrum color on black: **Classic Silk** (slow ribbons that linger), **Classic Neon** (thin strokes that burn bright and vanish), **Classic Ink** (flat color that stays for most of a minute), **Classic Storm** (keeps churning long after you let go) and **Classic Haze** (big soft clouds under shafts of light).
   - **Smoke** (grey wisps that rise and thin out), **Calm Water** (a glassy pond where raindrops ring outward and light catches the ripples) and **Wildfire** (flames that leap from your finger, burning white-hot to red and smoke, throwing sparks).
+  - **Water:** Ocean Waves, Waterfall, Maelstrom, Lagoon, Steam, Morning Mist, Frost, Snowfall, Monsoon and Bioluminescent Tide.
+  - **Fire:** Lava Flow, Embers, Candlelight, Volcano, Sunspot and Blue Flame.
+  - **Air and sky:** Northern Sky, Twister, Electric Arc, Cumulus and Sandstorm.
+  - **Earth:** Crystal Cave, Toxic Waste, Oil Slick, Honey Drip and Forest Spores.
+  - **Space:** Event Horizon and Star Nursery.
 
 ## 1.0.9
 
