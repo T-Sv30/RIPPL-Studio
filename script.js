@@ -24,7 +24,7 @@ SOFTWARE.
 
 'use strict';
 
-const APP_VERSION = '1.0.10';
+const APP_VERSION = '1.0.11';
 
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 

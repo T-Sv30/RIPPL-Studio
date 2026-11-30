@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.11
 
 ### Changes
 - **Exposure and Soft highlights** (Effects › Tone). Exposure turns the whole picture down or up. Soft highlights, on by default, rolls the brightest parts off gently so they keep their color instead of burning out to flat white.
