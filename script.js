@@ -612,7 +612,7 @@ function randomizeConfig () {
     config.BACKGROUND = background;
     config.CURL = Math.round(rand(5, 45));
     config.SPLAT_RADIUS = rand(0.12, 0.5);
-    config.DENSITY_DISSIPATION = pctFadeTo(rand(20, 100));
+    config.DENSITY_DISSIPATION = fadeRate(rand(0.76, 3));
     config.VELOCITY_DISSIPATION = rand(0.1, 0.8);
     config.BLOOM_INTENSITY = rand(0.5, 1.3);
     config.BLOOM_THRESHOLD = rand(0.45, 0.75);
@@ -722,12 +722,29 @@ if (!ext.supportLinearFiltering) {
 // Every slider in the UI is 0-100%. These map a percentage to the engine value and back.
 const pctSpeedTo = p => p <= 50 ? p / 50 : 1 + (p - 50) / 25;          // 0..1x..3x, 50% = 1x
 const pctSpeedFrom = v => v <= 1 ? v * 50 : 50 + (v - 1) * 25;
-// Dissipation: seconds for color to fade 95% of the way out. 0% = 0.2 s, 100% = 3 s.
-// The dye fades exponentially at rate d, so that takes ln(20) / d seconds.
+// Dissipation: seconds for color to fade 95% of the way out. The dye fades exponentially at
+// rate d, so that takes ln(20) / d seconds. 0-80% runs 0.2 s to 3 s (3 s is the original
+// engine's default), 80-99% stretches to a minute and 100% never fades, like a density
+// diffusion of 0 in the original simulation.
 const FADE_LN = Math.log(20);
-const fadeSeconds = p => 0.2 + 2.8 * p / 100;
-const pctFadeTo = p => FADE_LN / fadeSeconds(p);
-const pctFadeFrom = d => d > 0 ? (FADE_LN / d - 0.2) / 2.8 * 100 : 100;
+const FADE_KNEE = 80;
+const FADE_LONG = 60;
+const fadeRate = seconds => FADE_LN / seconds;
+const fadeSeconds = p => p >= 100 ? Infinity
+    : p <= FADE_KNEE ? 0.2 + 2.8 * p / FADE_KNEE
+    : 3 * Math.pow(FADE_LONG / 3, (p - FADE_KNEE) / (99 - FADE_KNEE));
+const pctFadeTo = p => p >= 100 ? 0 : fadeRate(fadeSeconds(p));
+const pctFadeFrom = d => {
+    if (!(d > 0)) return 100;
+    const sec = FADE_LN / d;
+    if (sec <= 3) return Math.max(0, (sec - 0.2) / 2.8 * FADE_KNEE);
+    return Math.min(99, FADE_KNEE + (99 - FADE_KNEE) * Math.log(sec / 3) / Math.log(FADE_LONG / 3));
+};
+const formatFade = p => {
+    const sec = fadeSeconds(p);
+    if (!isFinite(sec)) return 'Never';
+    return sec < 10 ? sec.toFixed(1) + ' s' : Math.round(sec) + ' s';
+};
 const pctSquareTo = max => p => max * (p / 100) * (p / 100);           // finer control at the low end
 const pctSquareFrom = max => v => 100 * Math.sqrt(Math.max(v, 0) / max);
 const pctLinTo = (min, max) => p => min + (max - min) * p / 100;
@@ -1028,6 +1045,7 @@ let glowFBO = null;
 let glowTemp = null;
 let frameFBO = null;
 let historyFBO = null;
+let historyReady = false;   // historyFBO holds a drawn frame (the motion echoes)
 let postTime = 0;
 let shakeEnergy = 0;
 let shakeOffset = { x: 0, y: 0 };
@@ -1072,6 +1090,7 @@ function ensurePostFramebuffers () {
     destroyDoubleFBO(historyFBO);
     frameFBO = createFBO(w, h, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
     historyFBO = createDoubleFBO(w, h, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
+    historyReady = false;
 }
 
 // Three screen-sized buffers are too much to keep around while no filter is on
@@ -1080,6 +1099,7 @@ function releasePostFramebuffers () {
     destroyFBO(frameFBO);
     destroyDoubleFBO(historyFBO);
     frameFBO = historyFBO = null;
+    historyReady = false;
 }
 
 // Screen shake follows how hard you are stirring, with a little constant life
@@ -1421,17 +1441,24 @@ function updateShake (dt) {
     shakeOffset.y = amp * (Math.sin(t * 31.3 + 0.7) * 0.6 + Math.sin(t * 19.9 + 2.1) * 0.4);
 }
 
-function runPost (dt) {
-    postTime += dt;
-    if (config.SHAKE) updateShake(dt);
-    postMaterial.setKeywords(postKeywords());
+// Applies the screen filters to source and draws the result to out (null = the screen).
+// A capture (out is an image) shows the screen's motion echoes as they are, without adding to them.
+function runPost (dt, source, out) {
+    const capture = out != null;
+    if (!capture) {
+        postTime += dt;
+        if (config.SHAKE) updateShake(dt);
+    }
+    const keywords = postKeywords().filter(k => k !== 'MOTION' || (historyFBO && (!capture || historyReady)));
+    postMaterial.setKeywords(keywords);
     postMaterial.bind();
     const u = postMaterial.uniforms;
-    const dpr = pixelRatio();
+    // Sizes in pixels follow the picture, so an image bigger than the screen looks the same
+    const dpr = pixelRatio() * source.width / Math.max(1, gl.drawingBufferWidth);
     gl.disable(gl.BLEND);
-    gl.uniform1i(u.uFrame, frameFBO.attach(0));
-    gl.uniform1i(u.uHistory, historyFBO.read.attach(1));
-    gl.uniform2f(u.resolution, frameFBO.width, frameFBO.height);
+    gl.uniform1i(u.uFrame, source.attach(0));
+    if (historyFBO) gl.uniform1i(u.uHistory, historyFBO.read.attach(1));
+    gl.uniform2f(u.resolution, source.width, source.height);
     gl.uniform1f(u.time, postTime);
     gl.uniform2f(u.shake, shakeOffset.x, shakeOffset.y);
     gl.uniform1f(u.pixelSize, (PIXEL_MODES[config.PIXEL_MODE] || 4) * 3 * dpr);
@@ -1446,14 +1473,15 @@ function runPost (dt) {
     const motion = motionSettings();
     gl.uniform1f(u.motionMix, Math.pow(0.5 + motion.intensity / 100 * 0.47, Math.max(dt, 0) * 60));
     gl.uniform1f(u.motionStyle, MOTION_STYLES.indexOf(motion.style));
-    if (motion.on) {
+    if (motion.on && !capture) {
         blit(historyFBO.write);
         historyFBO.swap();
+        historyReady = true;
         copyProgram.bind();
         gl.uniform1i(copyProgram.uniforms.uTexture, historyFBO.read.attach(0));
         blit(null);
     } else {
-        blit(null);
+        blit(out);
     }
 }
 
@@ -2211,7 +2239,13 @@ function renderParticles (target) {
     const width = target == null ? gl.drawingBufferWidth : target.width;
     const height = target == null ? gl.drawingBufferHeight : target.height;
 
-    if (config.PARTICLE_TRAILS && particles.trail && (target == null || target === frameFBO)) {
+    if (config.PARTICLE_TRAILS && particles.trail && target != null && target !== frameFBO) {
+        copyProgram.bind();
+        gl.uniform1i(copyProgram.uniforms.uTexture, particles.trail.read.attach(0));
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        blit(target);
+    } else if (config.PARTICLE_TRAILS && particles.trail) {
         // Fade the trail buffer, add this frame's particles, then lay it over the scene
         const t = particles.trail;
         gl.disable(gl.BLEND);
@@ -2273,7 +2307,7 @@ const SIM_MODES = {
     'Vortex':         { VORTEX: true, FORCE_FIELD: 'Vortex', FIELD_STRENGTH: 35 },
     'Whirlpool':      { FORCE_FIELD: 'Spiral', FIELD_STRENGTH: 70, CURL: 20 },
     'Tornado':        { BUOYANCY: 85, TURBULENCE: 25, CURL: 45 },
-    'Explosion':      { CURL: 35, DENSITY_DISSIPATION: pctFadeTo(65), VELOCITY_DISSIPATION: 0.5 },
+    'Explosion':      { CURL: 35, DENSITY_DISSIPATION: fadeRate(2.02), VELOCITY_DISSIPATION: 0.5 },
     'Fountain':       { GRAVITY: 55, CURL: 15 },
     'Waterfall':      { GRAVITY: 70, FLOW_DIRECTION: 'Down', FLOW_SPEED: 40, EDGE: 'Void', CURL: 20 },
     'Waves':          { FORCE_FIELD: 'Wave', FIELD_STRENGTH: 70, EDGE: 'Wrap', FLOW_DIRECTION: 'Right', FLOW_SPEED: 35, CURL: 15 },
@@ -2291,7 +2325,7 @@ const SIM_MODES = {
     'Harmonograph':   { CURL: 5, VELOCITY_DISSIPATION: 0.8 },
     'Twin Vortices':  { CURL: 35, VELOCITY_DISSIPATION: 0.3 },
     'Silk':           { FLOW_DIRECTION: 'Right', FLOW_SPEED: 20, EDGE: 'Wrap', CURL: 8, VELOCITY_DISSIPATION: 0.4 },
-    'Rain on a Pond': { CURL: 4, VELOCITY_DISSIPATION: 0.9, DENSITY_DISSIPATION: pctFadeTo(70) },
+    'Rain on a Pond': { CURL: 4, VELOCITY_DISSIPATION: 0.9, DENSITY_DISSIPATION: fadeRate(2.16) },
     'Solar Flare':    { FORCE_FIELD: 'Attractor', FIELD_STRENGTH: 25, CURL: 18 },
     'Blossoms':       { CURL: 15, VELOCITY_DISSIPATION: 0.6 },
     'Reverse Flow':   {},
@@ -3132,7 +3166,7 @@ const BUILTIN_PRESETS = {
     'Mandala': {
         PALETTE: 'Candy', BACKGROUND: 'Midnight',
         KALEIDOSCOPE: true, KALEIDO_SEGMENTS: 8, SWIRL: 25, CURL: 20, VELOCITY_DISSIPATION: 0.35,
-        DENSITY_DISSIPATION: pctFadeTo(80), TRAILS: true, SPLAT_RADIUS: 0.2,
+        DENSITY_DISSIPATION: fadeRate(2.44), TRAILS: true, SPLAT_RADIUS: 0.2,
         AUTO_TRANSITION: true, TRANSITION_TIME: 15, GLOW_INTENSITY: 25,
         MOTION: true, MOTION_STYLE: 'Fluid', MOTION_INTENSITY: 40,
         SPLASHES: true,
@@ -3151,21 +3185,21 @@ const BUILTIN_PRESETS = {
         PALETTE: 'Neon', BACKGROUND: 'Black',
         PIXELS: true, PIXEL_MODE: '8×', SHADING: false, SUNRAYS: false, BLOOM_INTENSITY: 0.6,
         RAINBOW: true, RAINBOW_SPEED: 0.2, SATURATION: 65, CONTRAST: 65,
-        MIRROR_MODE: 'Horizontal', INJECTION: 'Burst', CURL: 35, DENSITY_DISSIPATION: pctFadeTo(45),
+        MIRROR_MODE: 'Horizontal', INJECTION: 'Burst', CURL: 35, DENSITY_DISSIPATION: fadeRate(1.46),
         EDGE: 'Wrap', AUTOPLAY: true,
     },
     // Pigment bleeding into wet paper: soft, slow, a little grainy, with petals of dust drifting down
     'Watercolor': {
         PALETTE: 'Candy', BACKGROUND: 'Paper',
         BLOOM: false, SUNRAYS: false, SHADING: false, BLUR: 15, SATURATION: 42, CONTRAST: 45, FILTER: true,
-        VISCOSITY: 40, CURL: 10, GRAVITY: 10, SPLAT_RADIUS: 0.35, DENSITY_DISSIPATION: pctFadeTo(90), VELOCITY_DISSIPATION: 0.6,
+        VISCOSITY: 40, CURL: 10, GRAVITY: 10, SPLAT_RADIUS: 0.35, DENSITY_DISSIPATION: fadeRate(2.72), VELOCITY_DISSIPATION: 0.6,
         PARTICLES: true, PARTICLE_STYLE: 'Dust', PARTICLE_AMOUNT: 'Medium', PARTICLE_COLOR_MODE: 'Single Color',
         PARTICLE_COLOR: { r: 255, g: 150, b: 190 }, PARTICLE_SIZE: 25, PARTICLE_SPEED: 20, PARTICLE_DRAG: 70, PARTICLE_FADE: 20, PARTICLE_GLOW: 0,
     },
     // A star tearing itself apart: bursts go off white-hot and cool through orange and red to a violet afterglow
     'Supernova': {
         PALETTE: 'Fire', BACKGROUND: 'Ember',
-        SIM_MODE: 'Explosion', CURL: 35, DENSITY_DISSIPATION: pctFadeTo(65), VELOCITY_DISSIPATION: 0.5, EDGE: 'Void',
+        SIM_MODE: 'Explosion', CURL: 35, DENSITY_DISSIPATION: fadeRate(2.02), VELOCITY_DISSIPATION: 0.5, EDGE: 'Void',
         AGE_COLORS: true, AGE_COLOR_COUNT: 5, AGE_COLOR_TIME: 70, AGE_COLOR_SHARPNESS: 15,
         AGE_COLOR_1: { r: 255, g: 240, b: 200 }, AGE_COLOR_2: { r: 255, g: 180, b: 40 }, AGE_COLOR_3: { r: 255, g: 60, b: 30 },
         AGE_COLOR_4: { r: 150, g: 30, b: 120 }, AGE_COLOR_5: { r: 40, g: 30, b: 120 },
@@ -3186,7 +3220,7 @@ const BUILTIN_PRESETS = {
     // sweeping slowly through the rainbow; the phone's tilt pours them to one side
     'RGB Swirls': {
         PALETTE: 'Sunset', BACKGROUND: 'Black', BG_BRIGHTNESS: 68, RAINBOW: true, RAINBOW_SPEED: 0.02,
-        SPEED: 1.4, INTENSITY: 0.14, DENSITY_DISSIPATION: pctFadeTo(47), VELOCITY_DISSIPATION: 0.21,
+        SPEED: 1.4, INTENSITY: 0.14, DENSITY_DISSIPATION: fadeRate(1.516), VELOCITY_DISSIPATION: 0.21,
         PRESSURE: 0.93, PRESSURE_LEVEL: 'Low', CURL: 38, SPLAT_RADIUS: 0.26,
         VISCOSITY: 25, TURBULENCE: 50, SWIRL: 75, BUOYANCY: 48, ELASTICITY: 81, RANDOMNESS: 23,
         FLOW_DIRECTION: 'Radial Outward', FLOW_SPEED: 21, EDGE: 'Void', EDGE_SOFTNESS: 0,
@@ -3693,6 +3727,7 @@ function downloadText (filename, text) {
 // ---------- Modal ----------
 
 let modalButtons = [];
+const PRESET_FILE_MAX = 1024 * 1024;
 let modalReturnFocus = null;
 let modalSingleLine = false;
 
@@ -3788,6 +3823,13 @@ function modalOpen () {
     file.addEventListener('change', () => {
         const f = file.files && file.files[0];
         if (!f) return;
+        // A preset is a few kilobytes; anything far bigger isn't one and would only stall the page
+        if (f.size > PRESET_FILE_MAX) {
+            modalError('That file is too big to be a RIPPL Studio preset.');
+            file.value = '';
+            return;
+        }
+        modalError('');
         const reader = new FileReader();
         reader.onload = () => { document.getElementById('modal-input').value = String(reader.result || ''); };
         reader.readAsText(f);
@@ -4413,7 +4455,7 @@ const HELP = {
     SHAKE_STYLE: 'How strong the shake is.',
     // Physics: fluid
     RADIUS: 'How large each blob of color is when it enters the fluid.',
-    DISSIPATION: 'How long color takes to fade away.',
+    DISSIPATION: 'How long color takes to fade away. All the way up, it never fades and keeps building up.',
     TRAILS: 'Color fades about eight times more slowly, leaving long trails.',
     VISCOSITY: 'How thick the fluid is. Higher moves like honey.',
     VORTICITY: 'How readily the fluid curls into small swirls.',
@@ -4871,7 +4913,7 @@ function buildTabs () {
     const fluid = [
         ctl.heading('Color'),
         ctl.pct('RADIUS', 'Blob size'),
-        ctl.pct('DISSIPATION', 'Fade time', { format: v => fadeSeconds(v).toFixed(1) + ' s' }),
+        ctl.pct('DISSIPATION', 'Fade time', { format: formatFade }),
         ctl.toggle('TRAILS', 'Long color trails'),
         ctl.heading('Motion'),
         ctl.slider('VISCOSITY', 'Thickness'),
@@ -5230,6 +5272,9 @@ function supportRenderTextureFormat (gl, internalFormat, format, type) {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
 
     let status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fbo);
+    gl.deleteTexture(texture);
     return status == gl.FRAMEBUFFER_COMPLETE;
 }
 
@@ -6058,7 +6103,7 @@ const postShaderSource = `
         c = max(c, h * motionMix);
     #endif
 
-        gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        gl_FragColor = vec4(clamp(c, 0.0, 1.0), texture2D(uFrame, vUv).a);
     }
 `;
 
@@ -6179,6 +6224,16 @@ const sunraysShader = compileShader(gl.FRAGMENT_SHADER, `
 // The batch size respects the device's uniform limit.
 const SPLAT_BATCH = Math.max(1, Math.min(16, Math.floor(((gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) || 64) - 6) / 2)));
 
+// With Wrap edges, a splat has a copy beyond every edge. Using only the copy nearest each pixel
+// leaves a hard seam half a screen from the splat, where the nearest copy switches sides.
+// Adding the nearest and the next copy along each axis keeps the falloff continuous everywhere.
+// Each function is plain arithmetic, so the tests can run this exact code (tests/app.test.mjs).
+const WRAP_GLSL = `
+    float wrapNear (float t) { return t - floor(t + 0.5); }
+    float wrapNext (float a) { return a < 0.0 ? a + 1.0 : a - 1.0; }
+    float wrapGauss (float t, float s, float r) { float a = wrapNear(t) * s; float b = wrapNext(wrapNear(t)) * s; return exp(-a * a / r) + exp(-b * b / r); }
+`;
+
 const splatShader = compileShader(gl.FRAGMENT_SHADER, `
     precision highp float;
     precision highp sampler2D;
@@ -6190,15 +6245,20 @@ const splatShader = compileShader(gl.FRAGMENT_SHADER, `
     uniform int count;
     uniform vec3 points[BATCH];   // x, y, radius
     uniform vec3 colors[BATCH];
-
+    ${WRAP_GLSL}
     void main () {
         vec3 sum = vec3(0.0);
         for (int i = 0; i < BATCH; i++) {
             if (i >= count) break;
             vec2 p = vUv - points[i].xy;
-            if (wrap > 0.5) p -= floor(p + 0.5);   // Wrap edges: use the nearest copy across the seam
-            p.x *= aspectRatio;
-            sum += exp(-dot(p, p) / points[i].z) * colors[i];
+            float r = points[i].z;
+            if (wrap > 0.5) {
+                // Wrap edges: the Gaussian splits into x and y, so the four nearby copies add up as a product
+                sum += wrapGauss(p.x, aspectRatio, r) * wrapGauss(p.y, 1.0, r) * colors[i];
+            } else {
+                p.x *= aspectRatio;
+                sum += exp(-dot(p, p) / r) * colors[i];
+            }
         }
         // The dye's fourth channel carries its age (see the advection shader); new color adds none
         vec4 base = texture2D(uTarget, vUv);
@@ -6553,27 +6613,35 @@ const pointForceShader = compileShader(gl.FRAGMENT_SHADER, `
     uniform int count;
     uniform vec3 points[BATCH];   // x, y, radius
     uniform vec3 params[BATCH];
-
+    ${WRAP_GLSL}
     void main () {
         vec2 add = vec2(0.0);
         vec2 off = vec2(0.0);
         float keep = 1.0;
         for (int i = 0; i < BATCH; i++) {
             if (i >= count) break;
-            vec2 d = vUv - points[i].xy;
-            if (wrap > 0.5) d -= floor(d + 0.5);
-            d.x *= aspectRatio;
-            float r = length(d);
-            float g = exp(-dot(d, d) / points[i].z);
-            vec2 dir = r > 1e-5 ? d / r : vec2(0.0);
-            vec3 q = params[i];
-            if (mode < 0.5) {
-                add += (dir * q.x + vec2(-dir.y, dir.x) * q.y) * g;
-                keep *= 1.0 - q.z * g;
-            } else {
-                off += dir * q.x * g;
-                keep *= 1.0 - q.y * g;
+            vec2 d0 = vUv - points[i].xy;
+            vec2 nearest = d0, next = d0;
+            if (wrap > 0.5) {
+                nearest = vec2(wrapNear(d0.x), wrapNear(d0.y));
+                next = vec2(wrapNext(nearest.x), wrapNext(nearest.y));
             }
+            vec3 q = params[i];
+            float total = 0.0;
+            // Wrap edges: the nearest and next copy along each axis, so nothing switches abruptly
+            for (int k = 0; k < 4; k++) {
+                if (k > 0 && wrap < 0.5) break;
+                vec2 d = vec2(k == 1 || k == 3 ? next.x : nearest.x, k >= 2 ? next.y : nearest.y);
+                d.x *= aspectRatio;
+                float r = length(d);
+                float g = exp(-dot(d, d) / points[i].z);
+                vec2 dir = r > 1e-5 ? d / r : vec2(0.0);
+                if (mode < 0.5) add += (dir * q.x + vec2(-dir.y, dir.x) * q.y) * g;
+                else off += dir * q.x * g;
+                total += g;
+            }
+            total = min(total, 1.0);
+            keep *= 1.0 - (mode < 0.5 ? q.z : q.y) * total;
         }
         if (mode < 0.5) {
             vec4 c = texture2D(uTarget, vUv);
@@ -7396,11 +7464,17 @@ function render (target, dt) {
     applyBackgroundBlur();
     const transparent = config.TRANSPARENT || config.BACKGROUND === 'Transparent';
 
-    // Screen filters render the frame offscreen first, then post-process it
-    const usePost = target == null && postKeywords().length > 0;
-    if (usePost) ensurePostFramebuffers();
-    else if (target == null) releasePostFramebuffers();
-    const dest = usePost ? frameFBO : target;
+    // Screen filters render the frame offscreen first, then post-process it. A capture gets its
+    // own offscreen frame at the image's size, so saved images show the filters too.
+    const usePost = postKeywords().length > 0;
+    let captureFrame = null;
+    if (target == null) {
+        if (usePost) ensurePostFramebuffers();
+        else releasePostFramebuffers();
+    } else if (usePost) {
+        captureFrame = createFBO(target.width, target.height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
+    }
+    const dest = target == null ? (usePost ? frameFBO : null) : (captureFrame || target);
 
     if (target == null || !transparent) {
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -7410,7 +7484,7 @@ function render (target, dt) {
         gl.disable(gl.BLEND);
     }
 
-    if (usePost) {
+    if (dest === frameFBO && dest) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, dest.fbo);
         gl.viewport(0, 0, dest.width, dest.height);
         gl.clearColor(0, 0, 0, 1);
@@ -7424,8 +7498,12 @@ function render (target, dt) {
     renderParticles(dest);
     drawTextOverlay(dest);
 
-    if (usePost)
-        runPost(dt || 0.016);
+    if (target == null && usePost) {
+        runPost(dt || 0.016, frameFBO, null);
+    } else if (captureFrame) {
+        runPost(frameDt, captureFrame, target);
+        destroyFBO(captureFrame);
+    }
 }
 
 function drawBackground (target) {

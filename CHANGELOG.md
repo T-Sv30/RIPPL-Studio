@@ -5,6 +5,14 @@
 ### Changes
 - **Record video** (System › Capture): records 5, 10 or 15 seconds of the fluid while you paint, with every filter, echo and particle, and none of the controls. A soft motion blur keeps fast swirls smooth (it can be switched off). Videos save to your gallery in the app (Movies › RIPPL Studio), open the share sheet on iPhone, and download in other browsers.
 - **Type into the fluid** (Layers › Text): the keyboard comes up and every letter you type splashes into the fluid in its own color, typewriter style, then swirls away. Enter starts a new line; Done, Back or Esc stops. On a computer the keys type straight in while it is on.
+- **Color can last as long as you like.** Physics › Fluid › Fade time now runs past 3 seconds up to a minute, and all the way up the color never fades, as in the original fluid simulation. Every preset and scene looks exactly as before.
+
+### Fixes
+- **The web version updates properly.** The offline copy could keep serving old app code after an update, mixed with the new page. Each file is now stored once, and the old copies are cleared.
+- **Saved images match the screen.** Capture and Share now include screen filters (Pixelate, Invert, color grading, Film and the rest), motion echoes and particle trails.
+- **Back closes search.** In a browser, Back now closes the settings search along with the controls, so reopening them shows the tabs.
+- **Large files are refused at Import.** A file far bigger than any preset is turned away with a message instead of stalling the page.
+- **No more seams with Wrap edges.** With Edges set to Wrap, Pull, Swirl, Attract, Repel and Vortex left a hard cross of straight lines half a screen from your finger, and large splats left a faint crease there. Effects now blend smoothly across the whole screen.
 
 ## 1.0.8
 

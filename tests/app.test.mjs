@@ -112,6 +112,25 @@ describe('controls', () => {
         assert.equal(app.run('config.SPEED'), 1);
     });
 
+    test('fade time reaches never, like the original simulation', () => {
+        start({ storage: WELCOMED });
+        openTab('Physics', 'Fluid');
+        const shown = () => row('Fade time').querySelector('.rs-value').textContent;
+        const input = row('Fade time').querySelector('input[type=range]');
+        assert.equal(input.value, '80', 'the default fade (rate 1) sits at 80%');
+        assert.equal(shown(), '3.0 s');
+        slide('Fade time', 100);
+        assert.equal(app.run('config.DENSITY_DISSIPATION'), 0);
+        assert.equal(shown(), 'Never');
+        slide('Fade time', 99);
+        assert.equal(shown(), '60 s');
+        assert.ok(Math.abs(app.run('config.DENSITY_DISSIPATION') - Math.log(20) / 60) < 1e-9);
+        slide('Fade time', 0);
+        assert.equal(shown(), '0.2 s');
+        assert.equal(app.run('pctFadeFrom(0)'), 100);
+        assert.equal(app.run('Math.round(pctFadeFrom(pctFadeTo(90)))'), 90);
+    });
+
     test('dependent controls appear only when they apply', async () => {
         start({ storage: WELCOMED });
         openTab('Scene');
@@ -1730,5 +1749,130 @@ describe('typing into the fluid', () => {
         app.click(app.$('.live-bar.typing .live-button'));
         assert.equal(app.run('typing.on'), false);
         assert.notEqual(app.document.activeElement, app.$('.type-input'));
+    });
+});
+
+describe('saved images', () => {
+    const wait = async () => { for (let i = 0; i < 5; i++) await app.settle(); };
+    // Records where the screen filters draw: null is the screen, anything else is an image
+    function watchFilters () {
+        app.run('window.__post = []; const __runPost = runPost; runPost = function (dt, source, out) { window.__post.push(out === null ? "screen" : "image"); return __runPost(dt, source, out); };');
+        return () => app.run('window.__post.slice()');
+    }
+
+    test('a captured image goes through the same screen filters as the screen', async () => {
+        start({ storage: WELCOMED });
+        app.run('config.INVERT = true; config.PIXELS = true;');
+        const drawn = watchFilters();
+        app.frames(2);
+        assert.ok(drawn().includes('screen'));
+        app.run('captureScreenshot()');
+        await wait();
+        assert.ok(drawn().includes('image'), 'the image was filtered');
+        assert.deepEqual(app.errors, []);
+    });
+
+    test('without filters a captured image is drawn directly', async () => {
+        start({ storage: WELCOMED });
+        const drawn = watchFilters();
+        app.frames(2);
+        app.run('captureScreenshot()');
+        await wait();
+        assert.equal(drawn().length, 0);
+        assert.deepEqual(app.errors, []);
+    });
+
+    test('a capture shows motion echoes and particle trails without changing them on screen', async () => {
+        start({ storage: WELCOMED });
+        app.run('config.MOTION = true; config.PARTICLES = true; config.PARTICLE_TRAILS = true;');
+        app.frames(3);
+        const before = app.run('[historyFBO.read, particles.trail.read]');
+        app.run('captureScreenshot()');
+        await wait();
+        const after = app.run('[historyFBO.read, particles.trail.read]');
+        assert.equal(after[0], before[0], 'the echoes were not advanced');
+        assert.equal(after[1], before[1], 'the trail was not advanced');
+        assert.deepEqual(app.errors, []);
+    });
+});
+
+describe('browser history and files', () => {
+    test('browser Back while searching closes search along with the controls', async () => {
+        start({ storage: WELCOMED });
+        app.run('RipplUI.search()');
+        assert.ok(app.$('.rs-sheet').classList.contains('searching'));
+        app.window.history.back();
+        await new Promise(r => setTimeout(r, 50));
+        assert.equal(app.run('RipplUI.isOpen()'), false);
+        assert.equal(app.$('.rs-sheet').classList.contains('searching'), false);
+        app.run('RipplUI.open()');
+        assert.equal(app.$('.rs-search').hidden, true, 'reopening shows the tabs, not an old search');
+    });
+
+    test('a file far too big to be a preset is refused before it is read', () => {
+        start({ storage: WELCOMED });
+        app.run('presetImport()');
+        const input = app.$('#modal-file');
+        let read = false;
+        app.window.FileReader.prototype.readAsText = () => { read = true; };
+        Object.defineProperty(input, 'files', { value: [{ size: 5 * 1024 * 1024, name: 'huge.json' }] });
+        input.dispatchEvent(new app.window.Event('change'));
+        assert.equal(read, false);
+        assert.match(app.$('#modal-error').textContent, /too big/);
+    });
+});
+
+describe('wrap edges', () => {
+    // Runs the shaders' own wrap helpers (WRAP_GLSL in script.js) as JavaScript, since there is no GPU here
+    function wrapHelpers () {
+        const glsl = read('script.js').match(/const WRAP_GLSL = `([\s\S]*?)`;/)[1];
+        const js = glsl
+            .replace(/float (\w+) \(([^)]*)\)/g, (m, name, args) => 'function ' + name + ' (' + args.replace(/float /g, '') + ')')
+            .replace(/float /g, 'let ')
+            .replace(/\b(floor|exp)\(/g, 'Math.$1(');
+        return new Function(js + '; return { wrapNear, wrapNext, wrapGauss };')();
+    }
+    const { wrapNear, wrapNext, wrapGauss } = wrapHelpers();
+    // A large, soft effect on a tall phone screen: still felt half a screen away
+    const s = 0.5, r = 0.05;
+    const g = a => Math.exp(-(a * s) * (a * s) / r);
+    // How hard a touch gesture (Repel, Attract, Pull, Vortex) pushes sideways at distance t, as the shader adds it up
+    const pushNearestOnly = t => { const a = wrapNear(t); return Math.sign(a) * g(a); };
+    const push = t => { const a = wrapNear(t), b = wrapNext(a); return Math.sign(a) * g(a) + Math.sign(b) * g(b); };
+    // Skips the effect's own centre, where a push away from it changes direction by design
+    const biggestJump = f => {
+        let jump = 0;
+        for (let t = -1; t < 1; t += 0.0005)
+            if (Math.abs(wrapNear(t)) > 0.01) jump = Math.max(jump, Math.abs(f(t + 0.0005) - f(t)));
+        return jump;
+    };
+
+    test('a touch gesture pushes smoothly across the screen, with no seam half a screen away', () => {
+        // The old way, nearest copy only, flips the push where that copy switches sides
+        assert.ok(biggestJump(pushNearestOnly) > 0.4, 'the check can see the old seam');
+        assert.ok(biggestJump(push) < 0.01);
+        assert.ok(Math.abs(push(0.5 - 1e-6) - push(0.5 + 1e-6)) < 1e-4);
+    });
+
+    test('a splat fades smoothly across the screen', () => {
+        assert.ok(biggestJump(t => wrapGauss(t, s, r)) < 0.002);
+    });
+
+    test('the falloff repeats with the screen and looks the same either side of the splat', () => {
+        for (const t of [0, 0.1, 0.37, 0.5, 0.82]) {
+            assert.ok(Math.abs(wrapGauss(t, s, r) - wrapGauss(t + 1, s, r)) < 1e-9);
+            assert.ok(Math.abs(wrapGauss(t, s, r) - wrapGauss(-t, s, r)) < 1e-9);
+        }
+    });
+
+    test('small splats look as they always did', () => {
+        const small = 0.001;
+        for (const t of [0, 0.01, 0.03]) assert.ok(Math.abs(wrapGauss(t, s, small) - Math.exp(-(t * s) * (t * s) / small)) < 1e-9);
+    });
+
+    test('both splat shaders use the seamless wrap', () => {
+        const src = read('script.js');
+        assert.equal((src.match(/\$\{WRAP_GLSL\}/g) || []).length, 2);
+        assert.doesNotMatch(src, /[pd] -= floor\([pd] \+ 0\.5\)/);
     });
 });
