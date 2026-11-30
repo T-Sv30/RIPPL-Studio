@@ -6,7 +6,10 @@
 
 'use strict';
 
-const CACHE = 'rippl-studio-v1';
+// v2: v1 matched files while ignoring their "?v=" stamp, and the browser returns the oldest of
+// several matches, so after an update it could keep serving old code. v2 stores each file once,
+// under its address without the stamp, and the new name clears the old cache on activation.
+const CACHE = 'rippl-studio-v2';
 const SHELL = [
     './',
     'index.html',
@@ -21,8 +24,22 @@ const SHELL = [
     'icons/apple-touch-icon.png',
 ];
 
+// One cache entry per file: the address without its query ("?v=1.0.8", "?wallpaper=1")
+function cacheKey (url) {
+    const u = new URL(url, self.location.href);
+    u.search = '';
+    u.hash = '';
+    return u.href;
+}
+
 self.addEventListener('install', event => {
-    event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+    // Straight from the network, never the browser's own HTTP cache, so a new version starts fresh
+    event.waitUntil(caches.open(CACHE)
+        .then(cache => Promise.all(SHELL.map(path => fetch(new Request(path, { cache: 'reload' })).then(response => {
+            if (!response.ok) throw new Error('Could not fetch ' + path);
+            return cache.put(cacheKey(path), response);
+        }))))
+        .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
@@ -37,11 +54,11 @@ self.addEventListener('fetch', event => {
     const request = event.request;
     if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
 
+    const key = cacheKey(request.url);
     event.respondWith(caches.open(CACHE).then(async cache => {
-        // "?v=1.0.0" style stamps only exist to refresh old browser caches
-        const cached = await cache.match(request, { ignoreSearch: true });
+        const cached = await cache.match(key);
         const fresh = fetch(request).then(response => {
-            if (response.ok) cache.put(request, response.clone());
+            if (response.ok && response.type === 'basic') cache.put(key, response.clone());
             return response;
         });
         if (cached) {

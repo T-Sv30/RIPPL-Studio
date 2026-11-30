@@ -998,6 +998,8 @@
         window.addEventListener('popstate', () => {
             if (!ui.historyPushed) return;
             ui.historyPushed = false;
+            // Browser Back closes search along with the sheet, as Android Back does
+            exitSearch(true);
             hideSheet();
         });
         document.addEventListener('keydown', e => {
