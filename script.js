@@ -191,6 +191,7 @@ let config = {
     EFFECT_QUALITY: 'Medium',
     PARTICLE_LIMIT: 'Maximum',
     BATTERY_SAVER: false,
+    PREMIUM: true,
     // Stage 7
     TEXT: false,
     TEXT_MODE: 'Paint',
@@ -2797,14 +2798,25 @@ function effFpsLimit () {
     return f;
 }
 
+// Premium rendering: full screen resolution, sharper color, finer effects and smoother filtering.
+// Battery saver and live wallpapers stay light; adaptive quality can still step down from it.
+function premiumOn () {
+    return !!config.PREMIUM && !config.BATTERY_SAVER && !WALLPAPER_MODE;
+}
+
+const PREMIUM_DYE = 1536;
+const PREMIUM_EFFECTS = 'High';
+
 function effRenderScale () {
     let s = 0.25 + 0.75 * config.RENDER_SCALE / 100;
+    if (premiumOn()) s = Math.max(s, 1);
     if (config.BATTERY_SAVER) s = Math.min(s, 0.7);
     return Math.max(0.2, s * ADAPT_SCALE[perf.adaptLevel]);
 }
 
 function effEffectLevel () {
     let i = Math.max(0, EFFECT_NAMES.indexOf(config.EFFECT_QUALITY));
+    if (premiumOn()) i = Math.max(i, EFFECT_NAMES.indexOf(PREMIUM_EFFECTS));
     if (config.BATTERY_SAVER) i = Math.min(i, 1);
     if (perf.adaptLevel >= 2) i -= 1;
     if (perf.adaptLevel >= 4) i -= 1;
@@ -2835,7 +2847,9 @@ function affordableDyeResolution (resolution) {
 }
 
 function effDyeResolution () {
-    let r = affordableDyeResolution(Number(config.DYE_RESOLUTION));
+    let wanted = Number(config.DYE_RESOLUTION);
+    if (premiumOn() && ext.supportLinearFiltering) wanted = Math.max(wanted, PREMIUM_DYE);
+    let r = affordableDyeResolution(wanted);
     if (config.BATTERY_SAVER) r = Math.min(r, 512);
     if (perf.adaptLevel >= 2) r = Math.min(r, 512);
     if (perf.adaptLevel >= 3) r = Math.min(r, 256);
@@ -3011,7 +3025,7 @@ const SNAPSHOT_EXCLUDE = new Set([
     'PAUSED', 'DYE_RESOLUTION', 'SIM_RESOLUTION', 'CAPTURE_RESOLUTION',
     'BLOOM_RESOLUTION', 'BLOOM_ITERATIONS', 'SUNRAYS_RESOLUTION', 'PRESSURE_ITERATIONS',
     'FPS_LIMIT', 'ADAPTIVE_QUALITY', 'PERFORMANCE_MODE', 'RENDER_SCALE', 'EFFECT_QUALITY',
-    'PARTICLE_LIMIT', 'BATTERY_SAVER', 'VIDEO_LENGTH', 'VIDEO_BLUR',
+    'PARTICLE_LIMIT', 'BATTERY_SAVER', 'PREMIUM', 'VIDEO_LENGTH', 'VIDEO_BLUR',
 ]);
 
 function snapshotValues () {
@@ -4584,7 +4598,7 @@ const DEVICE_CHOICES = {
     SIM_RESOLUTION: Object.values(SIM_RESOLUTIONS),
     CAPTURE_RESOLUTION: Object.values(CAPTURE_SIZES),
 };
-const DEVICE_KEYS = Object.keys(DEVICE_CHOICES).concat(['RENDER_SCALE', 'ADAPTIVE_QUALITY', 'BATTERY_SAVER']);
+const DEVICE_KEYS = Object.keys(DEVICE_CHOICES).concat(['RENDER_SCALE', 'ADAPTIVE_QUALITY', 'BATTERY_SAVER', 'PREMIUM']);
 const deviceStore = { saved: null, timer: 0 };
 
 function deviceSnapshot () {
@@ -4601,7 +4615,7 @@ function deviceSnapshot () {
 const GFX_RESET_WINDOW = 2 * 60 * 1000;
 const GFX_RESETS_SAFE = 2;   // this many in the window: restart on safe settings
 const GFX_RESETS_STOP = 4;   // this many: stop restarting and explain
-const SAFE_DEVICE_SETTINGS = { EFFECT_QUALITY: 'Low', PARTICLE_LIMIT: 'Medium', ADAPTIVE_QUALITY: true };
+const SAFE_DEVICE_SETTINGS = { EFFECT_QUALITY: 'Low', PARTICLE_LIMIT: 'Medium', ADAPTIVE_QUALITY: true, PREMIUM: false };
 
 function recentGraphicsResets () {
     let list = [];
@@ -4851,6 +4865,7 @@ const HELP = {
     FPS_LIMIT: 'The most frames drawn per second. Lower saves battery.',
     RENDER_SCALE: 'The resolution the picture is drawn at, as a share of your screen’s.',
     EFFECT_QUALITY: 'The resolution of bloom, sunrays and glow.',
+    PREMIUM: 'Full screen resolution, sharper color, smoother lighting, finer glow and no banding. Uses more power.',
     PARTICLE_LIMIT: 'The most particles allowed, whatever the Particles tab asks for.',
     ADAPTIVE_QUALITY: 'Lowers quality automatically when frames run slow and restores it when they recover.',
     BATTERY_SAVER: 'Caps the frame rate, resolution, effects and particles to save power.',
@@ -5352,6 +5367,7 @@ function buildTabs () {
         ctl.toggle('BATTERY_SAVER', 'Battery saver'),
         ctl.toggle('ADAPTIVE_QUALITY', 'Adaptive quality'),
         ctl.heading('Detail'),
+        ctl.toggle('PREMIUM', 'Premium rendering', () => { updateKeywords(); initFramebuffers(); }),
         ctl.select('DYE_RESOLUTION', 'Color sharpness', QUALITY_LEVELS, initFramebuffers),
         ctl.select('SIM_RESOLUTION', 'Motion detail', SIM_RESOLUTIONS, initFramebuffers),
         ctl.select('EFFECT_QUALITY', 'Effect quality', EFFECT_NAMES),
@@ -6087,6 +6103,44 @@ const backgroundShader = compileShader(gl.FRAGMENT_SHADER, `
     }
 `);
 
+// Catmull-Rom (bicubic) sampling in nine filtered taps: sharper than plain bilinear filtering, so fine
+// wisps stay crisp as they move and as they are scaled up to the screen. The result is held between
+// its four nearest texels, so it never rings or overshoots.
+const CUBIC_GLSL = `
+    vec4 cubic (sampler2D sam, vec2 uv, vec2 tsize) {
+        vec2 pos = uv / tsize;
+        vec2 p1 = floor(pos - 0.5) + 0.5;
+        vec2 f = pos - p1;
+        vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+        vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+        vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+        vec2 w3 = f * f * (-0.5 + 0.5 * f);
+        vec2 w12 = w1 + w2;
+        vec2 p0 = (p1 - 1.0) * tsize;
+        vec2 p3 = (p1 + 2.0) * tsize;
+        vec2 pm = (p1 + w2 / w12) * tsize;
+        vec4 r = (texture2D(sam, vec2(p0.x, p0.y)) * w0.x + texture2D(sam, vec2(pm.x, p0.y)) * w12.x + texture2D(sam, vec2(p3.x, p0.y)) * w3.x) * w0.y
+               + (texture2D(sam, vec2(p0.x, pm.y)) * w0.x + texture2D(sam, vec2(pm.x, pm.y)) * w12.x + texture2D(sam, vec2(p3.x, pm.y)) * w3.x) * w12.y
+               + (texture2D(sam, vec2(p0.x, p3.y)) * w0.x + texture2D(sam, vec2(pm.x, p3.y)) * w12.x + texture2D(sam, vec2(p3.x, p3.y)) * w3.x) * w3.y;
+        vec2 c = p1 * tsize;
+        vec4 a = texture2D(sam, c);
+        vec4 b = texture2D(sam, c + vec2(tsize.x, 0.0));
+        vec4 d = texture2D(sam, c + vec2(0.0, tsize.y));
+        vec4 e = texture2D(sam, c + tsize);
+        return clamp(r, min(min(a, b), min(d, e)), max(max(a, b), max(d, e)));
+    }
+`;
+
+// Under one 8-bit step of fixed noise breaks up the bands smooth dark gradients otherwise show;
+// it fades out toward pure black, so black stays black
+const DITHER_GLSL = `
+    float ditherNoise (vec2 p) {
+        float a = fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+        float b = fract(sin(dot(p, vec2(39.3468, 11.1351))) * 24634.6345);
+        return a + b - 1.0;
+    }
+`;
+
 const displayShaderSource = `
     precision highp float;
     #define SOFT_KNEE 0.7
@@ -6120,7 +6174,9 @@ const displayShaderSource = `
     uniform vec3 envTop;
     uniform vec3 envBottom;
     uniform float fluidAmount;
-
+    uniform vec2 dyeTexel;
+${CUBIC_GLSL}
+${DITHER_GLSL}
     #if defined(SHADING) || defined(SPECULAR) || defined(REFRACTION) || defined(REFLECTION) || defined(DEPTH) || defined(BLACKLIGHT)
     #define NEEDS_NORMAL
     #endif
@@ -6185,15 +6241,26 @@ const displayShaderSource = `
         float edge = 0.0;
 
     #ifdef NEEDS_NORMAL
+    #ifdef PREMIUM
+        // Slopes measured one color texel apart give smooth, rounded lighting instead of
+        // the faint blocky facets of measuring between screen pixels
+        vec3 lc = texture2D(uTexture, vUv - vec2(dyeTexel.x, 0.0)).rgb;
+        vec3 rc = texture2D(uTexture, vUv + vec2(dyeTexel.x, 0.0)).rgb;
+        vec3 tc = texture2D(uTexture, vUv + vec2(0.0, dyeTexel.y)).rgb;
+        vec3 bc = texture2D(uTexture, vUv - vec2(0.0, dyeTexel.y)).rgb;
+        float nz = length(dyeTexel);
+    #else
         vec3 lc = texture2D(uTexture, vL).rgb;
         vec3 rc = texture2D(uTexture, vR).rgb;
         vec3 tc = texture2D(uTexture, vT).rgb;
         vec3 bc = texture2D(uTexture, vB).rgb;
+        float nz = length(texelSize);
+    #endif
 
         float dx = length(rc) - length(lc);
         float dy = length(tc) - length(bc);
 
-        n = normalize(vec3(dx, dy, length(texelSize)));
+        n = normalize(vec3(dx, dy, nz));
         edge = length(vec2(dx, dy));
     #endif
 
@@ -6201,7 +6268,11 @@ const displayShaderSource = `
         uv += n.xy * refraction;
     #endif
 
+    #ifdef PREMIUM
+        vec3 c = max(cubic(uTexture, uv, dyeTexel).rgb, 0.0) * fluidAmount;
+    #else
         vec3 c = texture2D(uTexture, uv).rgb * fluidAmount;
+    #endif
         float presence = clamp(maxc(c) * 3.0, 0.0, 1.0);
 
     #ifdef SHADING
@@ -6288,6 +6359,7 @@ const displayShaderSource = `
         a += clamp(sh * 2.0, 0.0, 1.0) * depth * 0.55 * (1.0 - clamp(a, 0.0, 1.0));
     #endif
 
+        c += ditherNoise(gl_FragCoord.xy) / 255.0 * smoothstep(0.0, 0.03, a);
         gl_FragColor = vec4(c, a);
     }
 `;
@@ -6313,7 +6385,7 @@ const postShaderSource = `
     uniform float gammaMode;
     uniform float motionMix;
     uniform float motionStyle;
-
+${DITHER_GLSL}
     float hash (vec2 p) {
         p = fract(p * vec2(123.34, 456.21));
         p += dot(p, p + 45.32);
@@ -6450,6 +6522,7 @@ const postShaderSource = `
         c = max(c, h * motionMix);
     #endif
 
+        c += ditherNoise(gl_FragCoord.xy + 0.5) / 255.0 * smoothstep(0.0, 0.03, max(c.r, max(c.g, c.b)));
         gl_FragColor = vec4(clamp(c, 0.0, 1.0), texture2D(uFrame, vUv).a);
     }
 `;
@@ -6613,7 +6686,7 @@ const splatShader = compileShader(gl.FRAGMENT_SHADER, `
     }
 `, ['BATCH ' + SPLAT_BATCH]);
 
-const advectionShader = compileShader(gl.FRAGMENT_SHADER, `
+const advectionSource = `
     precision highp float;
     precision highp sampler2D;
 
@@ -6645,14 +6718,18 @@ const advectionShader = compileShader(gl.FRAGMENT_SHADER, `
 
         return mix(mix(a, b, fuv.x), mix(c, d, fuv.x), fuv.y);
     }
-
+${CUBIC_GLSL}
     void main () {
     #ifdef MANUAL_FILTERING
         vec2 coord = vUv - dt * bilerp(uVelocity, vUv, texelSize).xy * texelSize;
         vec4 result = bilerp(uSource, coord, dyeTexelSize);
     #else
         vec2 coord = vUv - dt * texture2D(uVelocity, vUv).xy * texelSize;
+    #ifdef CUBIC
+        vec4 result = cubic(uSource, coord, dyeTexelSize);
+    #else
         vec4 result = texture2D(uSource, coord);
+    #endif
     #endif
         // The dye's fourth channel holds age x amount, so where old and new fluid mix the age
         // comes out as their weighted average. Age is capped so it can't overflow the texture.
@@ -6677,9 +6754,12 @@ const advectionShader = compileShader(gl.FRAGMENT_SHADER, `
         }
         float decay = 1.0 + dissipation * dt;
         gl_FragColor = result / decay;
-    }`,
-    ['AGE_COLOR_MAX ' + AGE_COLOR_MAX].concat(ext.supportLinearFiltering ? [] : ['MANUAL_FILTERING'])
-);
+    }`;
+const advectionKeywords = ['AGE_COLOR_MAX ' + AGE_COLOR_MAX].concat(ext.supportLinearFiltering ? [] : ['MANUAL_FILTERING']);
+const advectionShader = compileShader(gl.FRAGMENT_SHADER, advectionSource, advectionKeywords);
+// Premium rendering moves the color with sharper (cubic) sampling; needs smooth texture filtering
+const advectionCubicShader = ext.supportLinearFiltering
+    ? compileShader(gl.FRAGMENT_SHADER, advectionSource, advectionKeywords.concat(['CUBIC'])) : null;
 
 const divergenceShader = compileShader(gl.FRAGMENT_SHADER, `
     precision mediump float;
@@ -7255,6 +7335,7 @@ const textApplyProgram       = new Program(baseVertexShader, textApplyShader);
 const textOverlayProgram     = new Program(baseVertexShader, textOverlayShader);
 const edgeDyeProgram         = new Program(baseVertexShader, edgeDyeShader);
 const advectionProgram       = new Program(baseVertexShader, advectionShader);
+const advectionCubicProgram  = advectionCubicShader ? new Program(baseVertexShader, advectionCubicShader) : null;
 const divergenceProgram      = new Program(baseVertexShader, divergenceShader);
 const curlProgram            = new Program(baseVertexShader, curlShader);
 const vorticityProgram       = new Program(baseVertexShader, vorticityShader);
@@ -7498,6 +7579,7 @@ function updateKeywords () {
     if (config.GLOW_INTENSITY > 0) displayKeywords.push("GLOW");
     if (config.FLARE) displayKeywords.push("FLARE");
     if (config.SOFT_HIGHLIGHTS) displayKeywords.push("SOFT_HIGHLIGHTS");
+    if (premiumOn() && ext.supportLinearFiltering) displayKeywords.push("PREMIUM");
     displayMaterial.setKeywords(displayKeywords);
 }
 
@@ -7712,20 +7794,27 @@ function step (dt) {
     blit(velocity.write);
     velocity.swap();
 
-    if (!ext.supportLinearFiltering)
-        gl.uniform2f(advectionProgram.uniforms.dyeTexelSize, dye.texelSizeX, dye.texelSizeY);
-    gl.uniform1i(advectionProgram.uniforms.uVelocity, velocity.read.attach(0));
-    gl.uniform1i(advectionProgram.uniforms.uSource, dye.read.attach(1));
+    const dyeProgram = premiumOn() && advectionCubicProgram ? advectionCubicProgram : advectionProgram;
+    const du = dyeProgram.uniforms;
+    if (dyeProgram !== advectionProgram) {
+        dyeProgram.bind();
+        gl.uniform2f(du.texelSize, velocity.texelSizeX, velocity.texelSizeY);
+        gl.uniform1f(du.dt, dt * flowScale);
+    }
+    if (!ext.supportLinearFiltering || dyeProgram !== advectionProgram)
+        gl.uniform2f(du.dyeTexelSize, dye.texelSizeX, dye.texelSizeY);
+    gl.uniform1i(du.uVelocity, velocity.read.attach(0));
+    gl.uniform1i(du.uSource, dye.read.attach(1));
     const dyeDissipation = (config.TRAILS ? config.DENSITY_DISSIPATION * 0.12 : config.DENSITY_DISSIPATION) / Math.max(flowScale, 0.05);
-    gl.uniform1f(advectionProgram.uniforms.dissipation, dyeDissipation);
-    gl.uniform1f(advectionProgram.uniforms.dyeCap, dyeCapFor(dyeDissipation));
+    gl.uniform1f(du.dissipation, dyeDissipation);
+    gl.uniform1f(du.dyeCap, dyeCapFor(dyeDissipation));
     // The dye ages as it flows, and can be recolored by that age
-    gl.uniform1f(advectionProgram.uniforms.ageStep, dt);
-    gl.uniform1f(advectionProgram.uniforms.ageColors, config.AGE_COLORS ? 1 : 0);
-    gl.uniform1f(advectionProgram.uniforms.ageSpan, ageColorSeconds());
-    gl.uniform1f(advectionProgram.uniforms.ageCount, ageColorCount());
-    gl.uniform1f(advectionProgram.uniforms.ageSoft, ageColorSoftness());
-    gl.uniform3fv(advectionProgram.uniforms['ageTints[0]'], ageColorTints());
+    gl.uniform1f(du.ageStep, dt);
+    gl.uniform1f(du.ageColors, config.AGE_COLORS ? 1 : 0);
+    gl.uniform1f(du.ageSpan, ageColorSeconds());
+    gl.uniform1f(du.ageCount, ageColorCount());
+    gl.uniform1f(du.ageSoft, ageColorSoftness());
+    gl.uniform3fv(du['ageTints[0]'], ageColorTints());
     blit(dye.write);
     dye.swap();
 
@@ -7924,6 +8013,7 @@ function drawDisplay (target) {
     gl.uniform3f(u.envTop, 0.55, 0.65, 0.85);
     gl.uniform3f(u.envBottom, 0.06, 0.05, 0.08);
     gl.uniform1f(u.fluidAmount, fluidAmount());
+    gl.uniform2f(u.dyeTexel, dye.texelSizeX, dye.texelSizeY);
     blit(target);
 }
 
