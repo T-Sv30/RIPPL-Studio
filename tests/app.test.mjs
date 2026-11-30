@@ -1499,3 +1499,73 @@ describe('iPhone', () => {
         assert.deepEqual(app.errors, []);
     });
 });
+
+describe('saved images', () => {
+    const wait = async () => { for (let i = 0; i < 5; i++) await app.settle(); };
+    // Records where the screen filters draw: null is the screen, anything else is an image
+    function watchFilters () {
+        app.run('window.__post = []; const __runPost = runPost; runPost = function (dt, source, out) { window.__post.push(out === null ? "screen" : "image"); return __runPost(dt, source, out); };');
+        return () => app.run('window.__post.slice()');
+    }
+
+    test('a captured image goes through the same screen filters as the screen', async () => {
+        start({ storage: WELCOMED });
+        app.run('config.INVERT = true; config.PIXELS = true;');
+        const drawn = watchFilters();
+        app.frames(2);
+        assert.ok(drawn().includes('screen'));
+        app.run('captureScreenshot()');
+        await wait();
+        assert.ok(drawn().includes('image'), 'the image was filtered');
+        assert.deepEqual(app.errors, []);
+    });
+
+    test('without filters a captured image is drawn directly', async () => {
+        start({ storage: WELCOMED });
+        const drawn = watchFilters();
+        app.frames(2);
+        app.run('captureScreenshot()');
+        await wait();
+        assert.equal(drawn().length, 0);
+        assert.deepEqual(app.errors, []);
+    });
+
+    test('a capture shows motion echoes and particle trails without changing them on screen', async () => {
+        start({ storage: WELCOMED });
+        app.run('config.MOTION = true; config.PARTICLES = true; config.PARTICLE_TRAILS = true;');
+        app.frames(3);
+        const before = app.run('[historyFBO.read, particles.trail.read]');
+        app.run('captureScreenshot()');
+        await wait();
+        const after = app.run('[historyFBO.read, particles.trail.read]');
+        assert.equal(after[0], before[0], 'the echoes were not advanced');
+        assert.equal(after[1], before[1], 'the trail was not advanced');
+        assert.deepEqual(app.errors, []);
+    });
+});
+
+describe('browser history and files', () => {
+    test('browser Back while searching closes search along with the controls', async () => {
+        start({ storage: WELCOMED });
+        app.run('RipplUI.search()');
+        assert.ok(app.$('.rs-sheet').classList.contains('searching'));
+        app.window.history.back();
+        await new Promise(r => setTimeout(r, 50));
+        assert.equal(app.run('RipplUI.isOpen()'), false);
+        assert.equal(app.$('.rs-sheet').classList.contains('searching'), false);
+        app.run('RipplUI.open()');
+        assert.equal(app.$('.rs-search').hidden, true, 'reopening shows the tabs, not an old search');
+    });
+
+    test('a file far too big to be a preset is refused before it is read', () => {
+        start({ storage: WELCOMED });
+        app.run('presetImport()');
+        const input = app.$('#modal-file');
+        let read = false;
+        app.window.FileReader.prototype.readAsText = () => { read = true; };
+        Object.defineProperty(input, 'files', { value: [{ size: 5 * 1024 * 1024, name: 'huge.json' }] });
+        input.dispatchEvent(new app.window.Event('change'));
+        assert.equal(read, false);
+        assert.match(app.$('#modal-error').textContent, /too big/);
+    });
+});

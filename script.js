@@ -1026,6 +1026,7 @@ let glowFBO = null;
 let glowTemp = null;
 let frameFBO = null;
 let historyFBO = null;
+let historyReady = false;   // historyFBO holds a drawn frame (the motion echoes)
 let postTime = 0;
 let shakeEnergy = 0;
 let shakeOffset = { x: 0, y: 0 };
@@ -1059,6 +1060,7 @@ function ensurePostFramebuffers () {
     destroyDoubleFBO(historyFBO);
     frameFBO = createFBO(w, h, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
     historyFBO = createDoubleFBO(w, h, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
+    historyReady = false;
 }
 
 // Three screen-sized buffers are too much to keep around while no filter is on
@@ -1067,6 +1069,7 @@ function releasePostFramebuffers () {
     destroyFBO(frameFBO);
     destroyDoubleFBO(historyFBO);
     frameFBO = historyFBO = null;
+    historyReady = false;
 }
 
 // Screen shake follows how hard you are stirring, with a little constant life
@@ -1408,17 +1411,24 @@ function updateShake (dt) {
     shakeOffset.y = amp * (Math.sin(t * 31.3 + 0.7) * 0.6 + Math.sin(t * 19.9 + 2.1) * 0.4);
 }
 
-function runPost (dt) {
-    postTime += dt;
-    if (config.SHAKE) updateShake(dt);
-    postMaterial.setKeywords(postKeywords());
+// Applies the screen filters to source and draws the result to out (null = the screen).
+// A capture (out is an image) shows the screen's motion echoes as they are, without adding to them.
+function runPost (dt, source, out) {
+    const capture = out != null;
+    if (!capture) {
+        postTime += dt;
+        if (config.SHAKE) updateShake(dt);
+    }
+    const keywords = postKeywords().filter(k => k !== 'MOTION' || (historyFBO && (!capture || historyReady)));
+    postMaterial.setKeywords(keywords);
     postMaterial.bind();
     const u = postMaterial.uniforms;
-    const dpr = pixelRatio();
+    // Sizes in pixels follow the picture, so an image bigger than the screen looks the same
+    const dpr = pixelRatio() * source.width / Math.max(1, gl.drawingBufferWidth);
     gl.disable(gl.BLEND);
-    gl.uniform1i(u.uFrame, frameFBO.attach(0));
-    gl.uniform1i(u.uHistory, historyFBO.read.attach(1));
-    gl.uniform2f(u.resolution, frameFBO.width, frameFBO.height);
+    gl.uniform1i(u.uFrame, source.attach(0));
+    if (historyFBO) gl.uniform1i(u.uHistory, historyFBO.read.attach(1));
+    gl.uniform2f(u.resolution, source.width, source.height);
     gl.uniform1f(u.time, postTime);
     gl.uniform2f(u.shake, shakeOffset.x, shakeOffset.y);
     gl.uniform1f(u.pixelSize, (PIXEL_MODES[config.PIXEL_MODE] || 4) * 3 * dpr);
@@ -1432,14 +1442,15 @@ function runPost (dt) {
     gl.uniform1f(u.gammaMode, GAMMA_MODES.indexOf(config.GAMMA_MODE));
     gl.uniform1f(u.motionMix, Math.pow(0.5 + config.MOTION_INTENSITY / 100 * 0.47, Math.max(dt, 0) * 60));
     gl.uniform1f(u.motionStyle, MOTION_STYLES.indexOf(config.MOTION_STYLE));
-    if (config.MOTION) {
+    if (config.MOTION && !capture) {
         blit(historyFBO.write);
         historyFBO.swap();
+        historyReady = true;
         copyProgram.bind();
         gl.uniform1i(copyProgram.uniforms.uTexture, historyFBO.read.attach(0));
         blit(null);
     } else {
-        blit(null);
+        blit(out);
     }
 }
 
@@ -2197,7 +2208,13 @@ function renderParticles (target) {
     const width = target == null ? gl.drawingBufferWidth : target.width;
     const height = target == null ? gl.drawingBufferHeight : target.height;
 
-    if (config.PARTICLE_TRAILS && particles.trail && (target == null || target === frameFBO)) {
+    if (config.PARTICLE_TRAILS && particles.trail && target != null && target !== frameFBO) {
+        copyProgram.bind();
+        gl.uniform1i(copyProgram.uniforms.uTexture, particles.trail.read.attach(0));
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE);
+        blit(target);
+    } else if (config.PARTICLE_TRAILS && particles.trail) {
         // Fade the trail buffer, add this frame's particles, then lay it over the scene
         const t = particles.trail;
         gl.disable(gl.BLEND);
@@ -3678,6 +3695,7 @@ function downloadText (filename, text) {
 // ---------- Modal ----------
 
 let modalButtons = [];
+const PRESET_FILE_MAX = 1024 * 1024;
 let modalReturnFocus = null;
 let modalSingleLine = false;
 
@@ -3773,6 +3791,13 @@ function modalOpen () {
     file.addEventListener('change', () => {
         const f = file.files && file.files[0];
         if (!f) return;
+        // A preset is a few kilobytes; anything far bigger isn't one and would only stall the page
+        if (f.size > PRESET_FILE_MAX) {
+            modalError('That file is too big to be a RIPPL Studio preset.');
+            file.value = '';
+            return;
+        }
+        modalError('');
         const reader = new FileReader();
         reader.onload = () => { document.getElementById('modal-input').value = String(reader.result || ''); };
         reader.readAsText(f);
@@ -4984,6 +5009,9 @@ function supportRenderTextureFormat (gl, internalFormat, format, type) {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
 
     let status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fbo);
+    gl.deleteTexture(texture);
     return status == gl.FRAMEBUFFER_COMPLETE;
 }
 
@@ -5643,7 +5671,7 @@ const postShaderSource = `
         c = max(c, h * motionMix);
     #endif
 
-        gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        gl_FragColor = vec4(clamp(c, 0.0, 1.0), texture2D(uFrame, vUv).a);
     }
 `;
 
@@ -6979,11 +7007,17 @@ function render (target, dt) {
     applyBackgroundBlur();
     const transparent = config.TRANSPARENT || config.BACKGROUND === 'Transparent';
 
-    // Screen filters render the frame offscreen first, then post-process it
-    const usePost = target == null && postKeywords().length > 0;
-    if (usePost) ensurePostFramebuffers();
-    else if (target == null) releasePostFramebuffers();
-    const dest = usePost ? frameFBO : target;
+    // Screen filters render the frame offscreen first, then post-process it. A capture gets its
+    // own offscreen frame at the image's size, so saved images show the filters too.
+    const usePost = postKeywords().length > 0;
+    let captureFrame = null;
+    if (target == null) {
+        if (usePost) ensurePostFramebuffers();
+        else releasePostFramebuffers();
+    } else if (usePost) {
+        captureFrame = createFBO(target.width, target.height, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
+    }
+    const dest = target == null ? (usePost ? frameFBO : null) : (captureFrame || target);
 
     if (target == null || !transparent) {
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -6993,7 +7027,7 @@ function render (target, dt) {
         gl.disable(gl.BLEND);
     }
 
-    if (usePost) {
+    if (dest === frameFBO && dest) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, dest.fbo);
         gl.viewport(0, 0, dest.width, dest.height);
         gl.clearColor(0, 0, 0, 1);
@@ -7007,8 +7041,12 @@ function render (target, dt) {
     renderParticles(dest);
     drawTextOverlay(dest);
 
-    if (usePost)
-        runPost(dt || 0.016);
+    if (target == null && usePost) {
+        runPost(dt || 0.016, frameFBO, null);
+    } else if (captureFrame) {
+        runPost(frameDt, captureFrame, target);
+        destroyFBO(captureFrame);
+    }
 }
 
 function drawBackground (target) {

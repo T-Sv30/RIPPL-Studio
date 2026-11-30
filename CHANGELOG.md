@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- **The web version updates properly.** The offline copy could keep serving old app code after an update, mixed with the new page. Each file is now stored once, and the old copies are cleared.
+- **Saved images match the screen.** Capture and Share now include screen filters (Pixelate, Invert, color grading, Film and the rest), motion echoes and particle trails.
+- **Back closes search.** In a browser, Back now closes the settings search along with the controls, so reopening them shows the tabs.
+- **Large files are refused at Import.** A file far bigger than any preset is turned away with a message instead of stalling the page.
+
 ## 1.0.8
 
 ### Changes
