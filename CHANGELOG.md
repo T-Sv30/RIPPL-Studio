@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.12
 
 ### Changes
 - **Premium rendering** (System › Performance, on by default). The picture is now drawn at full screen resolution with sharper color (Super High color detail), finer bloom, sunrays and glow, and bicubic filtering, so fine wisps stay crisp as they swirl instead of slowly blurring. Lighting is smooth and rounded instead of faintly blocky, and dark gradients no longer show bands. Battery saver and live wallpapers skip it, and adaptive quality still steps down if frames run slow.
