@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.10
 
 ### Changes
 - **A different look every time you open the app.** RIPPL Studio now starts on a random built-in preset, never the same one twice in a row, and briefly shows its name. Turn off System › App › Random look at start to reopen your last preset instead. The live wallpaper keeps the look you set.
