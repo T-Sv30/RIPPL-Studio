@@ -610,7 +610,7 @@ function randomizeConfig () {
     config.BACKGROUND = background;
     config.CURL = Math.round(rand(5, 45));
     config.SPLAT_RADIUS = rand(0.12, 0.5);
-    config.DENSITY_DISSIPATION = pctFadeTo(rand(20, 100));
+    config.DENSITY_DISSIPATION = fadeRate(rand(0.76, 3));
     config.VELOCITY_DISSIPATION = rand(0.1, 0.8);
     config.BLOOM_INTENSITY = rand(0.5, 1.3);
     config.BLOOM_THRESHOLD = rand(0.45, 0.75);
@@ -720,12 +720,29 @@ if (!ext.supportLinearFiltering) {
 // Every slider in the UI is 0-100%. These map a percentage to the engine value and back.
 const pctSpeedTo = p => p <= 50 ? p / 50 : 1 + (p - 50) / 25;          // 0..1x..3x, 50% = 1x
 const pctSpeedFrom = v => v <= 1 ? v * 50 : 50 + (v - 1) * 25;
-// Dissipation: seconds for color to fade 95% of the way out. 0% = 0.2 s, 100% = 3 s.
-// The dye fades exponentially at rate d, so that takes ln(20) / d seconds.
+// Dissipation: seconds for color to fade 95% of the way out. The dye fades exponentially at
+// rate d, so that takes ln(20) / d seconds. 0-80% runs 0.2 s to 3 s (3 s is the original
+// engine's default), 80-99% stretches to a minute and 100% never fades, like a density
+// diffusion of 0 in the original simulation.
 const FADE_LN = Math.log(20);
-const fadeSeconds = p => 0.2 + 2.8 * p / 100;
-const pctFadeTo = p => FADE_LN / fadeSeconds(p);
-const pctFadeFrom = d => d > 0 ? (FADE_LN / d - 0.2) / 2.8 * 100 : 100;
+const FADE_KNEE = 80;
+const FADE_LONG = 60;
+const fadeRate = seconds => FADE_LN / seconds;
+const fadeSeconds = p => p >= 100 ? Infinity
+    : p <= FADE_KNEE ? 0.2 + 2.8 * p / FADE_KNEE
+    : 3 * Math.pow(FADE_LONG / 3, (p - FADE_KNEE) / (99 - FADE_KNEE));
+const pctFadeTo = p => p >= 100 ? 0 : fadeRate(fadeSeconds(p));
+const pctFadeFrom = d => {
+    if (!(d > 0)) return 100;
+    const sec = FADE_LN / d;
+    if (sec <= 3) return Math.max(0, (sec - 0.2) / 2.8 * FADE_KNEE);
+    return Math.min(99, FADE_KNEE + (99 - FADE_KNEE) * Math.log(sec / 3) / Math.log(FADE_LONG / 3));
+};
+const formatFade = p => {
+    const sec = fadeSeconds(p);
+    if (!isFinite(sec)) return 'Never';
+    return sec < 10 ? sec.toFixed(1) + ' s' : Math.round(sec) + ' s';
+};
 const pctSquareTo = max => p => max * (p / 100) * (p / 100);           // finer control at the low end
 const pctSquareFrom = max => v => 100 * Math.sqrt(Math.max(v, 0) / max);
 const pctLinTo = (min, max) => p => min + (max - min) * p / 100;
@@ -2276,7 +2293,7 @@ const SIM_MODES = {
     'Vortex':         { VORTEX: true, FORCE_FIELD: 'Vortex', FIELD_STRENGTH: 35 },
     'Whirlpool':      { FORCE_FIELD: 'Spiral', FIELD_STRENGTH: 70, CURL: 20 },
     'Tornado':        { BUOYANCY: 85, TURBULENCE: 25, CURL: 45 },
-    'Explosion':      { CURL: 35, DENSITY_DISSIPATION: pctFadeTo(65), VELOCITY_DISSIPATION: 0.5 },
+    'Explosion':      { CURL: 35, DENSITY_DISSIPATION: fadeRate(2.02), VELOCITY_DISSIPATION: 0.5 },
     'Fountain':       { GRAVITY: 55, CURL: 15 },
     'Waterfall':      { GRAVITY: 70, FLOW_DIRECTION: 'Down', FLOW_SPEED: 40, EDGE: 'Void', CURL: 20 },
     'Waves':          { FORCE_FIELD: 'Wave', FIELD_STRENGTH: 70, EDGE: 'Wrap', FLOW_DIRECTION: 'Right', FLOW_SPEED: 35, CURL: 15 },
@@ -2294,7 +2311,7 @@ const SIM_MODES = {
     'Harmonograph':   { CURL: 5, VELOCITY_DISSIPATION: 0.8 },
     'Twin Vortices':  { CURL: 35, VELOCITY_DISSIPATION: 0.3 },
     'Silk':           { FLOW_DIRECTION: 'Right', FLOW_SPEED: 20, EDGE: 'Wrap', CURL: 8, VELOCITY_DISSIPATION: 0.4 },
-    'Rain on a Pond': { CURL: 4, VELOCITY_DISSIPATION: 0.9, DENSITY_DISSIPATION: pctFadeTo(70) },
+    'Rain on a Pond': { CURL: 4, VELOCITY_DISSIPATION: 0.9, DENSITY_DISSIPATION: fadeRate(2.16) },
     'Solar Flare':    { FORCE_FIELD: 'Attractor', FIELD_STRENGTH: 25, CURL: 18 },
     'Blossoms':       { CURL: 15, VELOCITY_DISSIPATION: 0.6 },
     'Reverse Flow':   {},
@@ -3134,7 +3151,7 @@ const BUILTIN_PRESETS = {
     'Mandala': {
         PALETTE: 'Candy', BACKGROUND: 'Midnight',
         KALEIDOSCOPE: true, KALEIDO_SEGMENTS: 8, SWIRL: 25, CURL: 20, VELOCITY_DISSIPATION: 0.35,
-        DENSITY_DISSIPATION: pctFadeTo(80), TRAILS: true, SPLAT_RADIUS: 0.2,
+        DENSITY_DISSIPATION: fadeRate(2.44), TRAILS: true, SPLAT_RADIUS: 0.2,
         AUTO_TRANSITION: true, TRANSITION_TIME: 15, GLOW_INTENSITY: 25,
         MOTION: true, MOTION_STYLE: 'Fluid', MOTION_INTENSITY: 40,
         SPLASHES: true,
@@ -3153,21 +3170,21 @@ const BUILTIN_PRESETS = {
         PALETTE: 'Neon', BACKGROUND: 'Black',
         PIXELS: true, PIXEL_MODE: '8×', SHADING: false, SUNRAYS: false, BLOOM_INTENSITY: 0.6,
         RAINBOW: true, RAINBOW_SPEED: 0.2, SATURATION: 65, CONTRAST: 65,
-        MIRROR_MODE: 'Horizontal', INJECTION: 'Burst', CURL: 35, DENSITY_DISSIPATION: pctFadeTo(45),
+        MIRROR_MODE: 'Horizontal', INJECTION: 'Burst', CURL: 35, DENSITY_DISSIPATION: fadeRate(1.46),
         EDGE: 'Wrap', AUTOPLAY: true,
     },
     // Pigment bleeding into wet paper: soft, slow, a little grainy, with petals of dust drifting down
     'Watercolor': {
         PALETTE: 'Candy', BACKGROUND: 'Paper',
         BLOOM: false, SUNRAYS: false, SHADING: false, BLUR: 15, SATURATION: 42, CONTRAST: 45, FILTER: true,
-        VISCOSITY: 40, CURL: 10, GRAVITY: 10, SPLAT_RADIUS: 0.35, DENSITY_DISSIPATION: pctFadeTo(90), VELOCITY_DISSIPATION: 0.6,
+        VISCOSITY: 40, CURL: 10, GRAVITY: 10, SPLAT_RADIUS: 0.35, DENSITY_DISSIPATION: fadeRate(2.72), VELOCITY_DISSIPATION: 0.6,
         PARTICLES: true, PARTICLE_STYLE: 'Dust', PARTICLE_AMOUNT: 'Medium', PARTICLE_COLOR_MODE: 'Single Color',
         PARTICLE_COLOR: { r: 255, g: 150, b: 190 }, PARTICLE_SIZE: 25, PARTICLE_SPEED: 20, PARTICLE_DRAG: 70, PARTICLE_FADE: 20, PARTICLE_GLOW: 0,
     },
     // A star tearing itself apart: bursts go off white-hot and cool through orange and red to a violet afterglow
     'Supernova': {
         PALETTE: 'Fire', BACKGROUND: 'Ember',
-        SIM_MODE: 'Explosion', CURL: 35, DENSITY_DISSIPATION: pctFadeTo(65), VELOCITY_DISSIPATION: 0.5, EDGE: 'Void',
+        SIM_MODE: 'Explosion', CURL: 35, DENSITY_DISSIPATION: fadeRate(2.02), VELOCITY_DISSIPATION: 0.5, EDGE: 'Void',
         AGE_COLORS: true, AGE_COLOR_COUNT: 5, AGE_COLOR_TIME: 70, AGE_COLOR_SHARPNESS: 15,
         AGE_COLOR_1: { r: 255, g: 240, b: 200 }, AGE_COLOR_2: { r: 255, g: 180, b: 40 }, AGE_COLOR_3: { r: 255, g: 60, b: 30 },
         AGE_COLOR_4: { r: 150, g: 30, b: 120 }, AGE_COLOR_5: { r: 40, g: 30, b: 120 },
@@ -3188,7 +3205,7 @@ const BUILTIN_PRESETS = {
     // sweeping slowly through the rainbow; the phone's tilt pours them to one side
     'RGB Swirls': {
         PALETTE: 'Sunset', BACKGROUND: 'Black', BG_BRIGHTNESS: 68, RAINBOW: true, RAINBOW_SPEED: 0.02,
-        SPEED: 1.4, INTENSITY: 0.14, DENSITY_DISSIPATION: pctFadeTo(47), VELOCITY_DISSIPATION: 0.21,
+        SPEED: 1.4, INTENSITY: 0.14, DENSITY_DISSIPATION: fadeRate(1.516), VELOCITY_DISSIPATION: 0.21,
         PRESSURE: 0.93, PRESSURE_LEVEL: 'Low', CURL: 38, SPLAT_RADIUS: 0.26,
         VISCOSITY: 25, TURBULENCE: 50, SWIRL: 75, BUOYANCY: 48, ELASTICITY: 81, RANDOMNESS: 23,
         FLOW_DIRECTION: 'Radial Outward', FLOW_SPEED: 21, EDGE: 'Void', EDGE_SOFTNESS: 0,
@@ -4205,7 +4222,7 @@ const HELP = {
     SHAKE_STYLE: 'How strong the shake is.',
     // Physics: fluid
     RADIUS: 'How large each blob of color is when it enters the fluid.',
-    DISSIPATION: 'How long color takes to fade away.',
+    DISSIPATION: 'How long color takes to fade away. All the way up, it never fades and keeps building up.',
     TRAILS: 'Color fades about eight times more slowly, leaving long trails.',
     VISCOSITY: 'How thick the fluid is. Higher moves like honey.',
     VORTICITY: 'How readily the fluid curls into small swirls.',
@@ -4663,7 +4680,7 @@ function buildTabs () {
     const fluid = [
         ctl.heading('Color'),
         ctl.pct('RADIUS', 'Blob size'),
-        ctl.pct('DISSIPATION', 'Fade time', { format: v => fadeSeconds(v).toFixed(1) + ' s' }),
+        ctl.pct('DISSIPATION', 'Fade time', { format: formatFade }),
         ctl.toggle('TRAILS', 'Long color trails'),
         ctl.heading('Motion'),
         ctl.slider('VISCOSITY', 'Thickness'),

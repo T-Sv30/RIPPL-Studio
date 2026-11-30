@@ -112,6 +112,25 @@ describe('controls', () => {
         assert.equal(app.run('config.SPEED'), 1);
     });
 
+    test('fade time reaches never, like the original simulation', () => {
+        start({ storage: WELCOMED });
+        openTab('Physics', 'Fluid');
+        const shown = () => row('Fade time').querySelector('.rs-value').textContent;
+        const input = row('Fade time').querySelector('input[type=range]');
+        assert.equal(input.value, '80', 'the default fade (rate 1) sits at 80%');
+        assert.equal(shown(), '3.0 s');
+        slide('Fade time', 100);
+        assert.equal(app.run('config.DENSITY_DISSIPATION'), 0);
+        assert.equal(shown(), 'Never');
+        slide('Fade time', 99);
+        assert.equal(shown(), '60 s');
+        assert.ok(Math.abs(app.run('config.DENSITY_DISSIPATION') - Math.log(20) / 60) < 1e-9);
+        slide('Fade time', 0);
+        assert.equal(shown(), '0.2 s');
+        assert.equal(app.run('pctFadeFrom(0)'), 100);
+        assert.equal(app.run('Math.round(pctFadeFrom(pctFadeTo(90)))'), 90);
+    });
+
     test('dependent controls appear only when they apply', async () => {
         start({ storage: WELCOMED });
         openTab('Scene');

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changes
+- **Color can last as long as you like.** Physics › Fluid › Fade time now runs past 3 seconds up to a minute, and all the way up the color never fades, as in the original fluid simulation. Every preset and scene looks exactly as before.
+
 ### Fixes
 - **The web version updates properly.** The offline copy could keep serving old app code after an update, mixed with the new page. Each file is now stored once, and the old copies are cleared.
 - **Saved images match the screen.** Capture and Share now include screen filters (Pixelate, Invert, color grading, Film and the rest), motion echoes and particle trails.
