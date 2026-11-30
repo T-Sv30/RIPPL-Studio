@@ -2,7 +2,11 @@
 
 ## Unreleased
 
+### Changes
+- **Exposure and Soft highlights** (Effects › Tone). Exposure turns the whole picture down or up. Soft highlights, on by default, rolls the brightest parts off gently so they keep their color instead of burning out to flat white.
+
 ### Fixes
+- **Presets no longer get too bright.** Color, glow, bloom and flare all add up, so many presets, and colors that change over time, quickly burned out to white. Bright areas now keep their color, and color stops getting brighter once a spot is white-hot, however much you paint over it.
 - **No more white-out with long-lasting color.** With Fade time turned up (or set to Never), or on presets whose color lingers (Classic Ink, Honey Drip, Lava Flow, Frost and others), painting kept piling color on top of color until the screen turned solid white or harsh cyan. Color now stops getting brighter once it is at full strength, so new strokes mix with and replace old paint instead. Fades of up to 3 seconds, including Default, look exactly as before.
 
 ## 1.0.10
