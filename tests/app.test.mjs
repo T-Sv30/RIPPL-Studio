@@ -2014,6 +2014,58 @@ describe('color that lasts', () => {
         const src = read('script.js');
         assert.match(src, /if \(peak > dyeCap\) result \*= dyeCap \/ peak;/);
         assert.match(src, /uniforms\.dyeCap, 0\);\s+\/\/ velocity is never limited/);
-        assert.match(src, /uniforms\.dyeCap, dyeCapFor\(dyeDissipation\)\)/);
+        assert.match(src, /du\.dyeCap, dyeCapFor\(dyeDissipation\)\)/);
+    });
+});
+
+describe('premium rendering', () => {
+    test('is on by default and raises resolution, color sharpness and effect quality', () => {
+        start({ storage: WELCOMED });
+        assert.equal(app.run('config.PREMIUM'), true);
+        assert.equal(app.run('premiumOn()'), true);
+        app.run('config.RENDER_SCALE = 85; config.EFFECT_QUALITY = "Medium"; config.DYE_RESOLUTION = 1024');
+        assert.ok(app.run('effRenderScale()') >= 1, 'full screen resolution');
+        assert.equal(app.run('effEffectLevel()'), 'High');
+        assert.ok(app.run('effDyeResolution()') >= 1536, 'sharper color');
+        app.frames(3);
+        assert.deepEqual(app.errors, []);
+    });
+
+    test('battery saver and turning it off go back to the chosen settings', async () => {
+        start({ storage: WELCOMED });
+        app.run('config.RENDER_SCALE = 60; config.EFFECT_QUALITY = "Low"; config.DYE_RESOLUTION = 512');
+        app.run('config.BATTERY_SAVER = true');
+        assert.equal(app.run('premiumOn()'), false);
+        app.run('config.BATTERY_SAVER = false');
+        openTab('System', 'Performance');
+        app.click(row('Premium rendering'));
+        await app.settle();
+        assert.equal(app.run('config.PREMIUM'), false);
+        assert.equal(app.run('effRenderScale()'), 0.25 + 0.75 * 0.6);
+        assert.equal(app.run('effEffectLevel()'), 'Low');
+        assert.equal(app.run('effDyeResolution()'), 512);
+        app.frames(3);
+        assert.deepEqual(app.errors, []);
+    });
+
+    test('is a device setting: remembered, but not part of presets', () => {
+        start({ storage: WELCOMED });
+        app.run('config.PREMIUM = false');
+        assert.equal(JSON.parse(app.run('deviceSnapshot()')).PREMIUM, false);
+        assert.equal('PREMIUM' in app.run('snapshotValues()'), false);
+    });
+
+    test('the shaders sample color with clamped cubic filtering and dither away banding', () => {
+        const src = read('script.js');
+        assert.match(src, /return clamp\(r, min\(min\(a, b\), min\(d, e\)\), max\(max\(a, b\), max\(d, e\)\)\);/);
+        assert.match(src, /vec4 result = cubic\(uSource, coord, dyeTexelSize\);/);
+        assert.match(src, /vec3 c = max\(cubic\(uTexture, uv, dyeTexel\)\.rgb, 0\.0\) \* fluidAmount;/);
+        assert.match(src, /displayKeywords\.push\("PREMIUM"\)/);
+        assert.equal((src.match(/ditherNoise\(gl_FragCoord\.xy/g) || []).length, 2, 'both the picture and the screen filters are dithered');
+        // The cubic weights add up to one, so flat color stays exactly flat
+        for (const f of [0, 0.25, 0.5, 0.9]) {
+            const w = [f * (-0.5 + f * (1 - 0.5 * f)), 1 + f * f * (-2.5 + 1.5 * f), f * (0.5 + f * (2 - 1.5 * f)), f * f * (-0.5 + 0.5 * f)];
+            assert.ok(Math.abs(w.reduce((a, b) => a + b) - 1) < 1e-12);
+        }
     });
 });
