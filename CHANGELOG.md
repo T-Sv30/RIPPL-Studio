@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changes
+- **Color can last as long as you like.** Physics › Fluid › Fade time now runs past 3 seconds up to a minute, and all the way up the color never fades, as in the original fluid simulation. Every preset and scene looks exactly as before.
+
 ## 1.0.8
 
 ### Changes
