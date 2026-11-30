@@ -134,6 +134,8 @@ let config = {
     REFRACTION: 0,
     REFLECTION: 0,
     TRANSPARENCY: 0,
+    SOFT_HIGHLIGHTS: true,
+    EXPOSURE: 50,
     DEPTH: 0,
     BLACKLIGHT_INTENSITY: 60,
     FLUORESCENCE: 50,
@@ -740,6 +742,16 @@ const pctFadeFrom = d => {
     if (sec <= 3) return Math.max(0, (sec - 0.2) / 2.8 * FADE_KNEE);
     return Math.min(99, FADE_KNEE + (99 - FADE_KNEE) * Math.log(sec / 3) / Math.log(FADE_LONG / 3));
 };
+// The brightest dye may get, keeping its hue. Color that never fades tops out at full strength (1),
+// easing up to 2.5 for fades of about 3.3 s (rate 0.9) and faster. 2.5 still lets a fresh splash
+// glow white-hot at its core, but stops strokes from piling up into a burnt-out white patch.
+const DYE_CAP_RATE = 0.9;
+const DYE_CAP = 2.5;
+const dyeCapFor = rate => 1 + (DYE_CAP - 1) * Math.min(1, Math.max(0, rate) / DYE_CAP_RATE);
+
+// Exposure: 0..100%, 50% = unchanged, each 25% halves or doubles the light (0.25x..4x)
+const exposureScale = p => Math.pow(2, (p - 50) / 25);
+
 const formatFade = p => {
     const sec = fadeSeconds(p);
     if (!isFinite(sec)) return 'Never';
@@ -4741,6 +4753,8 @@ const HELP = {
     REFRACTION: 'Bends what is seen through the fluid, like looking through glass.',
     DEPTH: 'Gives the fluid height, with relief lighting and a drop shadow.',
     TRANSPARENCY: 'Lets the background show through the fluid.',
+    SOFT_HIGHLIGHTS: 'Rolls the brightest parts off gently so they keep their color, instead of burning out to flat white.',
+    EXPOSURE: 'Makes the whole picture darker or brighter. The middle leaves it unchanged.',
     // Effects: tone
     GAMMA: 'Remaps brightness the way a camera would, using the tone below.',
     GAMMA_MODE: 'The brightness curve used by tone mapping.',
@@ -5187,6 +5201,8 @@ function buildTabs () {
     ];
 
     const tone = [
+        ctl.slider('EXPOSURE', 'Exposure', { format: centered('Darker', 'Brighter') }),
+        ctl.toggle('SOFT_HIGHLIGHTS', 'Soft highlights', updateKeywords),
         ctl.slider('SATURATION', 'Saturation', { format: centered('Less', 'More') }),
         ctl.slider('CONTRAST', 'Contrast', { format: centered('Less', 'More') }),
         ctl.slider('COLOR_VARIATION', 'Color variation'),
@@ -6073,6 +6089,7 @@ const backgroundShader = compileShader(gl.FRAGMENT_SHADER, `
 
 const displayShaderSource = `
     precision highp float;
+    #define SOFT_KNEE 0.7
     precision highp sampler2D;
 
     varying vec2 vUv;
@@ -6092,6 +6109,7 @@ const displayShaderSource = `
     uniform float refraction;
     uniform float reflection;
     uniform float transparency;
+    uniform float exposure;
     uniform float depth;
     uniform float glowIntensity;
     uniform float flareStyle;
@@ -6248,6 +6266,18 @@ const displayShaderSource = `
         c += hue * clamp(edge * 120.0, 0.0, 1.0) * fluorescence * 0.6 * clamp(lumMax * 4.0, 0.0, 1.0);
     #endif
 
+        c *= exposure;
+    #ifdef SOFT_HIGHLIGHTS
+        // Everything adds up (color, glow, bloom, flare), so bright spots easily pass full strength.
+        // Above the knee the brightest channel is compressed smoothly toward 1 and the color scaled
+        // with it, so it keeps its hue; very bright light also turns gently toward white, as in a photo.
+        float peak = max(c.r, max(c.g, c.b));
+        if (peak > SOFT_KNEE) {
+            float x = (peak - SOFT_KNEE) / (1.0 - SOFT_KNEE);
+            float mapped = SOFT_KNEE + (1.0 - SOFT_KNEE) * x / (1.0 + x);
+            c = mix(c * (mapped / peak), vec3(mapped), clamp((peak - 1.0) * 0.06, 0.0, 0.3));
+        }
+    #endif
         float a = max(c.r, max(c.g, c.b));
         c *= 1.0 - transparency * 0.8;
         a *= 1.0 - transparency;
@@ -6594,6 +6624,7 @@ const advectionShader = compileShader(gl.FRAGMENT_SHADER, `
     uniform vec2 dyeTexelSize;
     uniform float dt;
     uniform float dissipation;
+    uniform float dyeCap;       // brightest the dye may get (keeping its hue); 0 = no limit
     uniform float ageStep;      // seconds the dye ages this step; 0 when advecting velocity
     uniform float ageColors;    // 1 = recolor the dye by its age
     uniform float ageSpan;      // seconds from the first color to the last one
@@ -6637,6 +6668,12 @@ const advectionShader = compileShader(gl.FRAGMENT_SHADER, `
                 tint = mix(tint, ageTints[i], smoothstep(0.5 - ageSoft, 0.5 + ageSoft, f));
             }
             result.rgb = tint * amount;
+        }
+        // Color that lasts a long time would otherwise pile up until the screen turns white;
+        // above the limit it is scaled down whole, so new strokes mix with and replace old paint
+        if (dyeCap > 0.0) {
+            float peak = max(result.r, max(result.g, result.b));
+            if (peak > dyeCap) result *= dyeCap / peak;
         }
         float decay = 1.0 + dissipation * dt;
         gl_FragColor = result / decay;
@@ -7460,6 +7497,7 @@ function updateKeywords () {
     if (config.DEPTH > 0) displayKeywords.push("DEPTH");
     if (config.GLOW_INTENSITY > 0) displayKeywords.push("GLOW");
     if (config.FLARE) displayKeywords.push("FLARE");
+    if (config.SOFT_HIGHLIGHTS) displayKeywords.push("SOFT_HIGHLIGHTS");
     displayMaterial.setKeywords(displayKeywords);
 }
 
@@ -7668,6 +7706,7 @@ function step (dt) {
     const flowScale = pctSpeedTo(config.FLOW_STRENGTH);
     gl.uniform1f(advectionProgram.uniforms.dt, dt * flowScale);
     gl.uniform1f(advectionProgram.uniforms.dissipation, config.VELOCITY_DISSIPATION / Math.max(flowScale, 0.05));
+    gl.uniform1f(advectionProgram.uniforms.dyeCap, 0);   // velocity is never limited
     gl.uniform1f(advectionProgram.uniforms.ageStep, 0);
     gl.uniform1f(advectionProgram.uniforms.ageColors, 0);
     blit(velocity.write);
@@ -7677,7 +7716,9 @@ function step (dt) {
         gl.uniform2f(advectionProgram.uniforms.dyeTexelSize, dye.texelSizeX, dye.texelSizeY);
     gl.uniform1i(advectionProgram.uniforms.uVelocity, velocity.read.attach(0));
     gl.uniform1i(advectionProgram.uniforms.uSource, dye.read.attach(1));
-    gl.uniform1f(advectionProgram.uniforms.dissipation, (config.TRAILS ? config.DENSITY_DISSIPATION * 0.12 : config.DENSITY_DISSIPATION) / Math.max(flowScale, 0.05));
+    const dyeDissipation = (config.TRAILS ? config.DENSITY_DISSIPATION * 0.12 : config.DENSITY_DISSIPATION) / Math.max(flowScale, 0.05);
+    gl.uniform1f(advectionProgram.uniforms.dissipation, dyeDissipation);
+    gl.uniform1f(advectionProgram.uniforms.dyeCap, dyeCapFor(dyeDissipation));
     // The dye ages as it flows, and can be recolored by that age
     gl.uniform1f(advectionProgram.uniforms.ageStep, dt);
     gl.uniform1f(advectionProgram.uniforms.ageColors, config.AGE_COLORS ? 1 : 0);
@@ -7872,6 +7913,7 @@ function drawDisplay (target) {
     gl.uniform1f(u.refraction, config.REFRACTION / 100 * 0.02);
     gl.uniform1f(u.reflection, config.REFLECTION / 100 * 0.8);
     gl.uniform1f(u.transparency, config.TRANSPARENCY / 100 * 0.9);
+    gl.uniform1f(u.exposure, exposureScale(config.EXPOSURE));
     gl.uniform1f(u.depth, config.DEPTH / 100);
     gl.uniform1f(u.flareStyle, FLARE_STYLES.indexOf(config.FLARE_STYLE));
     gl.uniform1f(u.blIntensity, config.BLACKLIGHT_INTENSITY / 100);

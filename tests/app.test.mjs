@@ -1953,3 +1953,67 @@ describe('wrap edges', () => {
         assert.doesNotMatch(src, /[pd] -= floor\([pd] \+ 0\.5\)/);
     });
 });
+
+describe('color that lasts', () => {
+    test('color has a brightness limit that tightens as fading slows, so painting never turns the screen white', () => {
+        start({ storage: WELCOMED });
+        const cap = rate => app.run('dyeCapFor(' + rate + ')');
+        assert.equal(cap(app.run('config.DENSITY_DISSIPATION')), 2.5, 'Default: room for white-hot splashes, not for pile-ups');
+        assert.equal(cap(10), 2.5);
+        assert.equal(cap(0), 1, 'Never fading: color tops out at full strength');
+        assert.ok(cap(app.run('pctFadeTo(99)')) < 1.2, 'a minute-long fade is limited almost as much');
+        assert.ok(cap(0.2) < cap(0.5) && cap(0.5) < cap(0.85), 'the limit eases off as fading speeds up');
+
+        // The same rule as the shader: above the limit the color is scaled down whole
+        const limit = (c, k) => { const m = Math.max(...c); return m > k ? c.map(v => v * k / m) : c; };
+        let paint = [0, 0, 0];
+        for (let i = 0; i < 50; i++) paint = limit(paint.map((v, j) => v + [0, 1.5, 1.5][j]), cap(0));
+        assert.deepEqual(paint, [0, 1, 1], 'cyan stroke after stroke stays cyan instead of piling up');
+        for (let i = 0; i < 20; i++) paint = limit(paint.map((v, j) => v + [1.5, 0, 0][j]), cap(0));
+        assert.ok(paint[0] > 0.99 && paint[1] < 0.2, 'painting red over it gradually replaces the cyan: ' + paint.map(v => v.toFixed(2)));
+    });
+
+    test('soft highlights keep bright color colored, and exposure turns the picture up or down', async () => {
+        start({ storage: WELCOMED });
+        // The display shader's curve, run as JavaScript (SOFT_KNEE 0.7)
+        const src = read('script.js');
+        assert.match(src, /#define SOFT_KNEE 0\.7/);
+        const knee = 0.7;
+        const soft = c => {
+            const peak = Math.max(...c);
+            if (peak <= knee) return c;
+            const x = (peak - knee) / (1 - knee);
+            const mapped = knee + (1 - knee) * x / (1 + x);
+            const w = Math.min(0.3, Math.max(0, (peak - 1) * 0.06));
+            return c.map(v => v * (mapped / peak) * (1 - w) + mapped * w);
+        };
+        assert.deepEqual(soft([0.5, 0.2, 0.1]), [0.5, 0.2, 0.1], 'ordinary color is untouched');
+        for (const peak of [1, 2, 5, 50]) {
+            const out = soft([peak, peak * 0.3, 0]);
+            assert.ok(Math.max(...out) < 1, peak + ': never clips');
+            assert.ok(out[0] - out[2] > 0.3, peak + ': still clearly orange, not white: ' + out.map(v => v.toFixed(2)));
+        }
+        assert.ok(Math.max(...soft([2, 2, 2])) < 1);
+
+        assert.equal(app.run('config.SOFT_HIGHLIGHTS'), true, 'on by default');
+        assert.ok(app.run('displayMaterial') && src.includes('displayKeywords.push("SOFT_HIGHLIGHTS")'));
+        assert.equal(app.run('exposureScale(50)'), 1, 'the middle leaves the picture as it is');
+        assert.equal(app.run('exposureScale(0)'), 0.25);
+        assert.equal(app.run('exposureScale(100)'), 4);
+        openTab('Effects', 'Tone');
+        slide('Exposure', 25);
+        assert.equal(app.run('config.EXPOSURE'), 25);
+        app.click(row('Soft highlights'));
+        await app.settle();
+        assert.equal(app.run('config.SOFT_HIGHLIGHTS'), false);
+        app.frames(2);
+        assert.deepEqual(app.errors, []);
+    });
+
+    test('the limit is in the shader that moves the color, and velocity is never limited', () => {
+        const src = read('script.js');
+        assert.match(src, /if \(peak > dyeCap\) result \*= dyeCap \/ peak;/);
+        assert.match(src, /uniforms\.dyeCap, 0\);\s+\/\/ velocity is never limited/);
+        assert.match(src, /uniforms\.dyeCap, dyeCapFor\(dyeDissipation\)\)/);
+    });
+});
