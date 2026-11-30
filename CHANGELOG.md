@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changes
+- **A different look every time you open the app.** RIPPL Studio now starts on a random built-in preset, never the same one twice in a row, and briefly shows its name. Turn off System › App › Random look at start to reopen your last preset instead. The live wallpaper keeps the look you set.
 - **The preset gallery is grouped** into Originals, Classic, Water, Fire, Air and sky, Earth and Space, with a row of buttons at the top that jumps to each group.
 - **Thirty-six new built-in presets.**
   - **The Classic pack**, made only from the settings of the original fluid simulation RIPPL Studio grew from, in full-spectrum color on black: **Classic Silk** (slow ribbons that linger), **Classic Neon** (thin strokes that burn bright and vanish), **Classic Ink** (flat color that stays for most of a minute), **Classic Storm** (keeps churning long after you let go) and **Classic Haze** (big soft clouds under shafts of light).

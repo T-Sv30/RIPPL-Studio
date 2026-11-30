@@ -7,7 +7,8 @@ const start = options => (app = boot(options));
 afterEach(() => { if (app) app.close(); app = null; });
 
 // A device that has been used before: welcomed, and the app has already recorded a preset choice
-const WELCOMED = { 'rippl.welcomed': '1', 'fluidfix.currentPreset': 'Default' };
+// Random look at start is switched off so each test begins on a known preset
+const WELCOMED = { 'rippl.welcomed': '1', 'fluidfix.currentPreset': 'Default', 'rippl.device': JSON.stringify({ RANDOM_START: false }) };
 
 function openTab (label, section) {
     app.run('RipplUI.open()');
@@ -644,24 +645,65 @@ describe('presets', () => {
         assert.equal(app.run('config.CURL'), 3);
     });
 
-    test('a fresh install opens on RGB Swirls; a device that has chosen a preset keeps it', () => {
-        start();
+    test('every start opens a different built-in preset, applied in full', () => {
+        const seen = new Set();
+        let last = null;
+        for (let i = 0; i < 12; i++) {
+            start(last ? { storage: { 'rippl.welcomed': '1', 'fluidfix.currentPreset': last } } : undefined);
+            const name = app.run('presetState.current');
+            assert.equal(app.run('isBuiltin(presetState.current)'), true);
+            assert.notEqual(name, last, 'never the same look twice in a row');
+            assert.equal(app.window.localStorage.getItem('fluidfix.currentPreset'), name);
+            const values = JSON.parse(app.run('JSON.stringify(BUILTIN_PRESETS[presetState.current])'));
+            Object.keys(values).filter(k => typeof values[k] !== 'object').forEach(k =>
+                assert.equal(app.run('config.' + k), values[k], name + ': ' + k + ' is applied, not just selected'));
+            seen.add(name);
+            last = name;
+            app.close();
+        }
+        assert.ok(seen.size >= 6, 'twelve starts gave ' + seen.size + ' different looks');
+    });
+
+    test('the welcomed start names the look it picked; the wallpaper keeps its own look', async () => {
+        start({ storage: { 'rippl.welcomed': '1' } });
+        await new Promise(r => setTimeout(r, 700));
+        assert.equal(app.$('#toast').textContent, app.run('presetState.current'));
+        app.close();
+
+        start({ url: 'https://localhost/?wallpaper=1', storage: { 'fluidfix.currentPreset': 'Lava Lamp' } });
+        assert.equal(app.run('presetState.current'), 'Lava Lamp', 'no random look behind the home screen');
+    });
+
+    test('with Random look at start off, a fresh install opens on RGB Swirls and a chosen preset stays', () => {
+        const OFF = JSON.stringify({ RANDOM_START: false });
+        start({ storage: { 'rippl.device': OFF } });
         assert.equal(app.run('presetState.current'), 'RGB Swirls');
         assert.equal(app.run('config.SWIRL'), 75, 'the look is applied, not just selected');
         assert.equal(app.window.localStorage.getItem('fluidfix.currentPreset'), 'RGB Swirls');
         app.close();
 
-        start({ storage: { 'rippl.welcomed': '1', 'fluidfix.currentPreset': 'Default' } });
+        start({ storage: { 'rippl.welcomed': '1', 'fluidfix.currentPreset': 'Default', 'rippl.device': OFF } });
         assert.equal(app.run('presetState.current'), 'Default', 'Default was a choice, so it stays');
         assert.equal(app.run('config.SWIRL'), 0);
         app.close();
 
-        start({ storage: { 'rippl.welcomed': '1', 'fluidfix.currentPreset': 'Lava Lamp' } });
+        start({ storage: { 'rippl.welcomed': '1', 'fluidfix.currentPreset': 'Lava Lamp', 'rippl.device': OFF } });
         assert.equal(app.run('presetState.current'), 'Lava Lamp');
         assert.equal(app.run('config.PALETTE'), 'Fire');
     });
 
-    test('ships fifteen built-in looks, every one valid and different', () => {
+    test('Random look at start is a switch in System › App, remembered on this device', () => {
+        start({ storage: WELCOMED });
+        openTab('System', 'App');
+        const sw = row('Random look at start').querySelector('.rs-switch');
+        assert.equal(sw.getAttribute('aria-checked'), 'false');
+        app.click(sw);
+        assert.equal(app.run('deviceSettings.RANDOM_START'), true);
+        app.frames(5);
+        assert.equal(JSON.parse(app.window.localStorage.getItem('rippl.device')).RANDOM_START, true);
+    });
+
+    test('ships its built-in looks, every one valid and different', () => {
         start({ storage: WELCOMED });
         app.frames(2);
         const builtin = JSON.parse(app.run('JSON.stringify(Object.keys(BUILTIN_PRESETS))'));

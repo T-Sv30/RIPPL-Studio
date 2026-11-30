@@ -3113,13 +3113,25 @@ function refreshPresetList () {
 
 const FIRST_LOOK = 'RGB Swirls';   // what a fresh install opens with, before any preset has been chosen
 
-// Restores the last preset used on this device; runs once everything is initialized
+// A built-in preset picked at random, never the one named (so two starts in a row differ)
+function randomBuiltinPreset (not) {
+    const names = Object.keys(BUILTIN_PRESETS).filter(n => n !== not);
+    return names[Math.floor(Math.random() * names.length)] || 'Default';
+}
+
+// Opens with a random built-in preset (Random look at start), or restores the last preset used
+// on this device; runs once everything is initialized
 function initPresets () {
     DEFAULT_VALUES = snapshotValues();
     loadStoredPresets();
     const saved = storeGet('fluidfix.currentPreset');
     try {
-        if (!saved) selectPreset(FIRST_LOOK, true);
+        if (deviceSettings.RANDOM_START && !WALLPAPER_MODE) {
+            const name = randomBuiltinPreset(saved);
+            selectPreset(name, true);
+            if (storeGet('rippl.welcomed')) setTimeout(() => showToast(name), 600);
+        }
+        else if (!saved) selectPreset(FIRST_LOOK, true);
         else if (saved !== 'Default' && presetNames().indexOf(saved) !== -1) selectPreset(saved, true);
         else selectPreset('Default', false);
     } catch (e) {
@@ -4550,7 +4562,7 @@ const platform = window.RipplNative;
 
 const CAPTURE_SIZES = { 'Standard (720p)': 720, 'High (1080p)': 1080, 'Maximum (1440p)': 1440 };
 const SIM_RESOLUTIONS = { '32': 32, '64': 64, '128': 128, '256': 256 };
-const deviceSettings = { HAPTICS: true, KEEP_AWAKE: false, WALLPAPER_MIC: false };
+const deviceSettings = { HAPTICS: true, KEEP_AWAKE: false, WALLPAPER_MIC: false, RANDOM_START: true };
 const DEVICE_CHOICES = {
     PERFORMANCE_MODE: Object.keys(PERFORMANCE_MODES),
     FPS_LIMIT: Object.keys(FPS_LIMITS),
@@ -4564,7 +4576,8 @@ const DEVICE_KEYS = Object.keys(DEVICE_CHOICES).concat(['RENDER_SCALE', 'ADAPTIV
 const deviceStore = { saved: null, timer: 0 };
 
 function deviceSnapshot () {
-    const out = { HAPTICS: deviceSettings.HAPTICS, KEEP_AWAKE: deviceSettings.KEEP_AWAKE, WALLPAPER_MIC: deviceSettings.WALLPAPER_MIC };
+    const out = { HAPTICS: deviceSettings.HAPTICS, KEEP_AWAKE: deviceSettings.KEEP_AWAKE, WALLPAPER_MIC: deviceSettings.WALLPAPER_MIC,
+        RANDOM_START: deviceSettings.RANDOM_START };
     DEVICE_KEYS.forEach(k => { out[k] = config[k]; });
     return JSON.stringify(out);
 }
@@ -4619,6 +4632,7 @@ function loadDeviceSettings () {
         if (typeof stored.HAPTICS === 'boolean') deviceSettings.HAPTICS = stored.HAPTICS;
         if (typeof stored.KEEP_AWAKE === 'boolean') deviceSettings.KEEP_AWAKE = stored.KEEP_AWAKE;
         if (typeof stored.WALLPAPER_MIC === 'boolean') deviceSettings.WALLPAPER_MIC = stored.WALLPAPER_MIC;
+        if (typeof stored.RANDOM_START === 'boolean') deviceSettings.RANDOM_START = stored.RANDOM_START;
     }
     if (WALLPAPER_MODE) {
         // A wallpaper runs all day behind everything else, so it stays light on the battery
@@ -5362,6 +5376,9 @@ function buildTabs () {
           help: 'A light vibration when you tap a control.',
           get: () => deviceSettings.HAPTICS,
           set: v => { deviceSettings.HAPTICS = v; platform.setHaptics(v); } }] : []),
+        { type: 'toggle', label: 'Random look at start',
+          help: 'Opens with a different built-in preset every time. When off, RIPPL Studio reopens the last preset you used.',
+          get: () => deviceSettings.RANDOM_START, set: v => { deviceSettings.RANDOM_START = v; } },
         { type: 'toggle', label: 'Keep the screen on',
           help: 'Stops the screen from dimming or locking while RIPPL Studio is open.',
           get: () => deviceSettings.KEEP_AWAKE, set: setKeepAwake },
