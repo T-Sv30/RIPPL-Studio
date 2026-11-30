@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.9
 
 ### Changes
 - **Record video** (System › Capture): records 5, 10 or 15 seconds of the fluid while you paint, with every filter, echo and particle, and none of the controls. A soft motion blur keeps fast swirls smooth (it can be switched off). Videos save to your gallery in the app (Movies › RIPPL Studio), open the share sheet on iPhone, and download in other browsers.
