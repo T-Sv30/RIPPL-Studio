@@ -1511,7 +1511,95 @@ body.hide-ui .rs-sheet {
     }
 }
 
+/* ---------- Live bars (recording, typing) ---------- */
+
+.live-bars {
+    position: fixed;
+    left: 50%;
+    top: calc(58px + var(--rs-top));
+    z-index: 7;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+}
+
+.live-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 6px 6px 14px;
+    border-radius: 999px;
+    border: 1px solid var(--rs-line);
+    background: var(--rs-surface);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    color: var(--rs-text);
+    font: 600 13.5px/1.2 var(--rs-font);
+    white-space: nowrap;
+    pointer-events: auto;
+}
+
+.live-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--rs-cyan);
+    flex: none;
+}
+
+.live-bar.rec .live-dot {
+    background: #ff4d6a;
+    animation: live-pulse 1.2s ease-in-out infinite;
+}
+
+.live-text {
+    font-variant-numeric: tabular-nums;
+    cursor: default;
+}
+
+.live-text[role="button"] {
+    cursor: text;
+}
+
+.live-button {
+    min-height: 32px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--rs-raise-strong);
+    color: var(--rs-text);
+    font: 700 13px/1 var(--rs-font);
+    cursor: pointer;
+}
+
+.live-button:focus-visible {
+    outline: 2px solid var(--rs-cyan);
+    outline-offset: 2px;
+}
+
+@keyframes live-pulse {
+    50% { opacity: 0.35; }
+}
+
+/* Brings up the keyboard for typing into the fluid; kept on screen (so phones will focus it) but invisible */
+.type-input {
+    position: fixed;
+    left: 0;
+    bottom: 0;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    font-size: 16px; /* smaller text makes iPhone zoom the page */
+    pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
+    .live-bar.rec .live-dot,
     .rs-sheet::before,
     .rs-ui *::before,
     .rs-ui *::after,
@@ -1525,6 +1613,7 @@ body.hide-ui .rs-sheet {
 
 body.wallpaper-mode .rs-ui,
 body.wallpaper-mode .toast,
+body.wallpaper-mode .live-bars,
 body.wallpaper-mode .modal {
     display: none !important;
 }

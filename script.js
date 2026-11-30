@@ -152,6 +152,8 @@ let config = {
     MOTION: false,
     MOTION_STYLE: 'Smooth',
     MOTION_INTENSITY: 50,
+    VIDEO_LENGTH: '10 s',
+    VIDEO_BLUR: true,
     CHROMATIC_ABERRATION: 0,
     BLUR: 0,
     SHARPEN: 0,
@@ -1030,6 +1032,17 @@ let postTime = 0;
 let shakeEnergy = 0;
 let shakeOffset = { x: 0, y: 0 };
 
+const VIDEO_LENGTHS = { '5 s': 5, '10 s': 10, '15 s': 15 };
+
+// Video recording can add soft motion blur by borrowing the echo pass, without changing settings
+const recording = { recorder: null, chunks: [], started: null, length: 0, type: '', ext: '', blur: false, saving: false, bar: null };
+
+function motionSettings () {
+    if (config.MOTION) return { on: true, style: config.MOTION_STYLE, intensity: config.MOTION_INTENSITY };
+    if (recording.blur) return { on: true, style: 'Smooth', intensity: 30 };
+    return { on: false, style: config.MOTION_STYLE, intensity: config.MOTION_INTENSITY };
+}
+
 function postKeywords () {
     const k = [];
     if (config.CHROMATIC_ABERRATION > 0 || config.FRINGE) k.push('CHROMA');
@@ -1043,7 +1056,7 @@ function postKeywords () {
     if (config.GAMMA) k.push('GAMMA');
     if (config.FILTER) k.push('FILM');
     if (config.INVERT) k.push('INVERT');
-    if (config.MOTION) k.push('MOTION');
+    if (motionSettings().on) k.push('MOTION');
     return k;
 }
 
@@ -1430,9 +1443,10 @@ function runPost (dt) {
     gl.uniform1f(u.contrast, 0.3 + config.CONTRAST / 100 * 1.4);
     gl.uniform1f(u.variation, config.COLOR_VARIATION / 100 * 0.5);
     gl.uniform1f(u.gammaMode, GAMMA_MODES.indexOf(config.GAMMA_MODE));
-    gl.uniform1f(u.motionMix, Math.pow(0.5 + config.MOTION_INTENSITY / 100 * 0.47, Math.max(dt, 0) * 60));
-    gl.uniform1f(u.motionStyle, MOTION_STYLES.indexOf(config.MOTION_STYLE));
-    if (config.MOTION) {
+    const motion = motionSettings();
+    gl.uniform1f(u.motionMix, Math.pow(0.5 + motion.intensity / 100 * 0.47, Math.max(dt, 0) * 60));
+    gl.uniform1f(u.motionStyle, MOTION_STYLES.indexOf(motion.style));
+    if (motion.on) {
         blit(historyFBO.write);
         historyFBO.swap();
         copyProgram.bind();
@@ -2951,7 +2965,7 @@ const SNAPSHOT_EXCLUDE = new Set([
     'PAUSED', 'DYE_RESOLUTION', 'SIM_RESOLUTION', 'CAPTURE_RESOLUTION',
     'BLOOM_RESOLUTION', 'BLOOM_ITERATIONS', 'SUNRAYS_RESOLUTION', 'PRESSURE_ITERATIONS',
     'FPS_LIMIT', 'ADAPTIVE_QUALITY', 'PERFORMANCE_MODE', 'RENDER_SCALE', 'EFFECT_QUALITY',
-    'PARTICLE_LIMIT', 'BATTERY_SAVER',
+    'PARTICLE_LIMIT', 'BATTERY_SAVER', 'VIDEO_LENGTH', 'VIDEO_BLUR',
 ]);
 
 function snapshotValues () {
@@ -2993,6 +3007,7 @@ function valueChoices (key) {
         case 'PIXEL_MODE': return Object.keys(PIXEL_MODES);
         case 'SHAKE_STYLE': return Object.keys(SHAKE_STYLES);
         case 'MOTION_STYLE': return MOTION_STYLES;
+        case 'VIDEO_LENGTH': return Object.keys(VIDEO_LENGTHS);
         case 'PARTICLE_AMOUNT': return Object.keys(PARTICLE_AMOUNTS);
         case 'PARTICLE_STYLE': return PARTICLE_STYLES;
         case 'PARTICLE_COLOR_MODE': return PARTICLE_COLOR_MODES;
@@ -3916,11 +3931,11 @@ function textActive () {
 }
 
 // mode 0: block velocity, 1: block color, 2: paint color
-function applyText (target, mode, amount) {
+function applyText (target, mode, amount, texture) {
     const u = textApplyProgram.uniforms;
     textApplyProgram.bind();
     gl.uniform1i(u.uTarget, target.read.attach(0));
-    gl.uniform1i(u.uText, textState.texture.attach(1));
+    gl.uniform1i(u.uText, (texture || textState.texture).attach(1));
     gl.uniform1f(u.mode, mode);
     gl.uniform1f(u.amount, amount);
     blit(target.write);
@@ -3946,6 +3961,222 @@ function drawTextOverlay (target) {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     blit(target);
+}
+
+// ---------- Typing into the fluid ----------
+
+// Each key pressed splashes its letter into the fluid, typewriter style. A hidden text box
+// brings up the keyboard on phones; on a computer the keys go straight in.
+const TYPE_SIZE = 0.13;           // letter height, as a share of the shorter side of the screen
+const TYPE_IDLE_NEW_LINE = 6000;  // after a pause this long the next letter starts a new line
+const typing = {
+    on: false, input: null, bar: null, value: '', composing: false,
+    x: 0, y: 0, advances: [], last: 0, pending: [],
+    canvas: null, ctx: null, texture: null,
+};
+
+function typingDims () {
+    const scale = Math.min(1, 768 / Math.max(canvas.width, canvas.height, 1));
+    return { W: Math.max(2, Math.round(canvas.width * scale)), H: Math.max(2, Math.round(canvas.height * scale)) };
+}
+
+function typingFont (px) {
+    return '800 ' + px + 'px ' + (TEXT_FONTS[config.TEXT_FONT] || TEXT_FONTS['Sans']);
+}
+
+function typingContext () {
+    if (!typing.canvas) {
+        typing.canvas = document.createElement('canvas');
+        typing.ctx = typing.canvas.getContext('2d');
+    }
+    return typing.ctx;
+}
+
+// Letter height in canvas pixels, and the line layout in shares of the screen
+function typingLayout () {
+    const { W, H } = typingDims();
+    const px = Math.max(8, TYPE_SIZE * Math.min(W, H));
+    const lineH = px * 1.25 / H;
+    const top = 0.18 + px * 0.5 / H;
+    // Where the on-screen keyboard covers the page without resizing it, stay above the keyboard
+    const vv = window.visualViewport;
+    const shown = vv && window.innerHeight > 0 ? Math.min(1, vv.height / window.innerHeight) : 1;
+    return { W, H, px, lineH, left: 0.07, right: 0.93, top, bottom: Math.max(top, Math.min(0.9, shown - 0.08)) };
+}
+
+function newTypingLine (first) {
+    const L = typingLayout();
+    typing.x = L.left;
+    typing.y = first ? L.top : typing.y + L.lineH;
+    if (typing.y > L.bottom) typing.y = L.top;
+    typing.advances = [];
+}
+
+function typeChar (ch) {
+    if (!ch) return;
+    const now = performance.now();
+    if (typing.last && now - typing.last > TYPE_IDLE_NEW_LINE) newTypingLine(false);
+    typing.last = now;
+    if (ch === '\n' || ch === '\r') { newTypingLine(false); return; }
+    const L = typingLayout();
+    const ctx = typingContext();
+    let width = L.px * 0.33;
+    if (ctx) {
+        ctx.font = typingFont(L.px);
+        const measured = ctx.measureText(ch).width;
+        if (measured > 0) width = measured;
+    }
+    const advance = (width + L.px * 0.04) / L.W;
+    if (/\s/.test(ch)) {
+        typing.x += advance;
+        typing.advances.push(advance);
+        if (typing.x > L.right) newTypingLine(false);
+        return;
+    }
+    if (typing.x + width / L.W > L.right && typing.x > L.left) newTypingLine(false);
+    const base = generateColor();
+    const peak = Math.max(base.r, base.g, base.b, 1e-4);
+    typing.pending.push({ ch, x: typing.x, y: typing.y, w: width / L.W, color: { r: base.r / peak, g: base.g / peak, b: base.b / peak } });
+    typing.x += advance;
+    typing.advances.push(advance);
+    if (typing.pending.length > 64) typing.pending.shift();
+}
+
+function typeBackspace () {
+    const L = typingLayout();
+    if (typing.advances.length) typing.x = Math.max(L.left, typing.x - typing.advances.pop());
+}
+
+// Draws this frame's letters and pours them into the fluid, with a soft puff of motion
+function flushTyping () {
+    if (!typing.pending.length || !dye || !velocity) return;
+    const letters = typing.pending.splice(0);
+    const ctx = typingContext();
+    if (!ctx) return;
+    const L = typingLayout();
+    const cv = typing.canvas;
+    if (cv.width !== L.W || cv.height !== L.H) { cv.width = L.W; cv.height = L.H; }
+    ctx.clearRect(0, 0, L.W, L.H);
+    ctx.font = typingFont(L.px);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    letters.forEach(l => {
+        const fill = 'rgb(' + Math.round(l.color.r * 255) + ',' + Math.round(l.color.g * 255) + ',' + Math.round(l.color.b * 255) + ')';
+        ctx.fillStyle = fill;
+        ctx.shadowColor = fill;
+        ctx.shadowBlur = L.px * 0.12;
+        ctx.fillText(l.ch, l.x * L.W, l.y * L.H);
+    });
+    ctx.shadowBlur = 0;
+    if (!typing.texture) {
+        const tex = gl.createTexture();
+        typing.texture = {
+            texture: tex,
+            attach (id) {
+                gl.activeTexture(gl.TEXTURE0 + id);
+                gl.bindTexture(gl.TEXTURE_2D, tex);
+                return id;
+            },
+        };
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, typing.texture.texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.disable(gl.BLEND);
+    applyText(dye, 2, 0.9, typing.texture);
+    letters.forEach(l => {
+        const cx = l.x + l.w / 2, cy = 1 - l.y;
+        for (let k = 0; k < 6; k++) {
+            const a = Math.PI * 2 * k / 6 + Math.random() * 0.5;
+            splatVelocity(cx + Math.cos(a) * 0.015, cy + Math.sin(a) * 0.015, Math.cos(a) * 180, Math.sin(a) * 180 + 60, 0.35);
+        }
+    });
+}
+
+function onTypingInput () {
+    if (!typing.on) return;
+    const next = typing.input.value;
+    const prev = typing.value;
+    let same = 0;
+    while (same < prev.length && same < next.length && prev[same] === next[same]) same++;
+    for (let i = same; i < prev.length; i++) typeBackspace();
+    for (const ch of next.slice(same)) typeChar(ch);
+    typing.value = next;
+    // Keep the box short, but never empty it in the middle of a word the keyboard is still composing
+    if (!typing.composing && next.length > 24) {
+        typing.input.value = '';
+        typing.value = '';
+    }
+}
+
+function ensureTypingInput () {
+    if (typing.input) return typing.input;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'type-input';
+    input.setAttribute('aria-label', 'Type letters into the fluid');
+    input.setAttribute('autocomplete', 'off');
+    input.setAttribute('autocorrect', 'off');
+    input.setAttribute('autocapitalize', 'none');
+    input.setAttribute('spellcheck', 'false');
+    input.setAttribute('enterkeyhint', 'enter');
+    input.addEventListener('input', onTypingInput);
+    input.addEventListener('compositionstart', () => { typing.composing = true; });
+    input.addEventListener('compositionend', () => { typing.composing = false; onTypingInput(); });
+    input.addEventListener('keydown', e => {
+        if (e.key === 'Escape') { e.preventDefault(); stopTyping(); }
+        else if (e.key === 'Enter') { e.preventDefault(); typeChar('\n'); }
+        else if (e.key === 'Backspace' && !input.value) typeBackspace();   // nothing left in the box to delete
+    });
+    document.body.appendChild(input);
+    typing.input = input;
+    return input;
+}
+
+function focusTyping () {
+    if (!typing.on || !typing.input) return;
+    try { typing.input.focus({ preventScroll: true }); } catch (e) { typing.input.focus(); }
+}
+
+function startTyping () {
+    if (typing.on) { focusTyping(); return; }
+    const input = ensureTypingInput();
+    typing.on = true;
+    typing.value = '';
+    input.value = '';
+    typing.last = 0;
+    newTypingLine(true);
+    if (window.RipplUI.isOpen()) window.RipplUI.close();
+    typing.bar = liveBar('typing', 'Done', stopTyping, focusTyping);
+    typing.bar.text.textContent = 'Type · each letter splashes in';
+    focusTyping();
+    refreshGUI();
+}
+
+function stopTyping () {
+    if (!typing.on) return;
+    typing.on = false;
+    if (typing.input) {
+        typing.input.blur();
+        typing.input.value = '';
+    }
+    typing.value = '';
+    removeLiveBar(typing.bar);
+    typing.bar = null;
+    refreshGUI();
+}
+
+function toggleTyping () {
+    if (typing.on) stopTyping();
+    else startTyping();
 }
 
 // ---------- Background blur backdrop ----------
@@ -4174,6 +4405,8 @@ const HELP = {
     PIXEL_MODE: 'How big the pixels are.',
     // Effects: motion
     MOTION: 'Leaves fading copies of earlier frames behind moving color.',
+    VIDEO_LENGTH: 'How long a video records before it saves by itself. Stop saves it sooner.',
+    VIDEO_BLUR: 'Softens fast movement in videos with a light motion blur, so they play back smoothly.',
     MOTION_STYLE: 'How the echoes blend with the picture.',
     MOTION_INTENSITY: 'How long the echoes last.',
     SHAKE: 'Shakes the screen the harder you stir. Off when your device asks for reduced motion.',
@@ -4716,6 +4949,9 @@ function buildTabs () {
     const text = [
         ctl.toggle('TEXT', 'Show text'),
         ctl.action('Edit text', editText, 'Type the words to show. New lines start a new row.', { icon: 'edit' }),
+        ctl.action('Type into the fluid', toggleTyping,
+            'Opens the keyboard. Every letter you type splashes into the fluid in its own color, and flows away. Done or Esc stops.',
+            { icon: 'edit' }),
         ...shownIf(on('TEXT'), [
             ctl.select('TEXT_MODE', 'Behavior', TEXT_MODES),
             ctl.heading('Letters'),
@@ -4760,6 +4996,12 @@ function buildTabs () {
         ...(platform.canShare() ? [ctl.action('Share image', shareScreenshot, 'Sends the picture to another app.', { icon: 'share' })] : []),
         ctl.select('CAPTURE_RESOLUTION', 'Image size', CAPTURE_SIZES),
         ctl.toggle('TRANSPARENT', 'Transparent background in images'),
+        ctl.heading('Video'),
+        ctl.action('Record video', toggleRecording,
+            (platform.isNative ? 'Records the fluid, without the controls, and saves it to your gallery.' : 'Records the fluid, without the controls, and saves it as a video.') +
+            ' Keep painting while it records.', { icon: 'camera', disabled: () => !canRecordVideo() }),
+        ctl.select('VIDEO_LENGTH', 'Video length', Object.keys(VIDEO_LENGTHS), null, { chips: true }),
+        ctl.toggle('VIDEO_BLUR', 'Motion blur in videos'),
         ctl.heading('Living display'),
         ctl.toggle('SPLASHES', 'Gentle automatic splashes'),
         ctl.toggle('WALLPAPER_CLEAR', 'Start fresh when you come back'),
@@ -4869,7 +5111,11 @@ function startUI () {
         status: () => presetState.current + ' · ' + config.SIM_MODE + ' · ' + perf.fps + ' fps',
         toast: showToast,
         dialogOpen: modalOpen,
-        closeDialog: () => { if (!modalOpen()) return false; closeModal(); return true; },
+        closeDialog: () => {
+            if (modalOpen()) { closeModal(); return true; }
+            if (typing.on) { stopTyping(); return true; }
+            return false;
+        },
     });
 }
 
@@ -5008,11 +5254,11 @@ function captureImage () {
     });
 }
 
-function captureName () {
+function captureName (extension) {
     const d = new Date();
     const two = n => ('0' + n).slice(-2);
     return 'rippl-' + d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate()) + '-' +
-           two(d.getHours()) + two(d.getMinutes()) + two(d.getSeconds()) + '.png';
+           two(d.getHours()) + two(d.getMinutes()) + two(d.getSeconds()) + '.' + (extension || 'png');
 }
 
 let captureBusy = false;
@@ -5039,6 +5285,175 @@ function shareScreenshot () {
     exportImage((blob, name) => platform.shareFile(blob, name, 'Made with RIPPL Studio'),
         { downloaded: 'Image saved' });
 }
+
+// ---------- Video recording ----------
+
+// The screen is recorded as it is drawn (filters, echoes and particles included, controls not)
+// MP4 first: it plays everywhere and the gallery and Photos accept it; WebM where that's all there is
+const VIDEO_FORMATS = [
+    ['video/mp4;codecs=avc1.42E01F', 'mp4'], ['video/mp4;codecs=avc1', 'mp4'], ['video/mp4', 'mp4'],
+    ['video/webm;codecs=vp9', 'webm'], ['video/webm;codecs=vp8', 'webm'], ['video/webm', 'webm'],
+];
+const VIDEO_BITRATE = 6000000;
+
+function videoFormat () {
+    if (typeof window.MediaRecorder !== 'function' || typeof canvas.captureStream !== 'function') return null;
+    const supported = type => {
+        try { return typeof MediaRecorder.isTypeSupported !== 'function' || MediaRecorder.isTypeSupported(type); }
+        catch (e) { return false; }
+    };
+    const found = VIDEO_FORMATS.find(([type]) => supported(type));
+    return found ? { type: found[0], ext: found[1] } : null;
+}
+
+function canRecordVideo () {
+    return !!videoFormat();
+}
+
+function isRecording () {
+    return !!recording.recorder;
+}
+
+function toggleRecording () {
+    if (isRecording()) stopRecording();
+    else startRecording();
+}
+
+function startRecording () {
+    if (isRecording()) return;
+    if (recording.saving) { showToast('Still saving the last video'); return; }
+    const format = videoFormat();
+    if (!format) { showToast('Video recording isn’t available in this browser'); return; }
+    let recorder;
+    try {
+        const stream = canvas.captureStream(30);
+        recorder = new MediaRecorder(stream, { mimeType: format.type, videoBitsPerSecond: VIDEO_BITRATE });
+    } catch (e) {
+        console.error(e);
+        showToast('Couldn’t start recording');
+        return;
+    }
+    recording.recorder = recorder;
+    recording.chunks = [];
+    recording.started = null;
+    recording.length = VIDEO_LENGTHS[config.VIDEO_LENGTH] || 10;
+    recording.type = format.type.split(';')[0];
+    recording.ext = format.ext;
+    recording.blur = !!config.VIDEO_BLUR;
+    recorder.ondataavailable = e => { if (e.data && e.data.size) recording.chunks.push(e.data); };
+    recorder.onstop = finishRecording;
+    recorder.onerror = e => { console.error(e && e.error || e); stopRecording(); };
+    try {
+        recorder.start(1000);
+    } catch (e) {
+        console.error(e);
+        recording.recorder = null;
+        recording.blur = false;
+        showToast('Couldn’t start recording');
+        return;
+    }
+    if (window.RipplUI.isOpen()) window.RipplUI.close();
+    recording.bar = liveBar('rec', 'Stop', stopRecording);
+    updateRecordingBar(0);
+    refreshGUI();
+}
+
+function stopRecording () {
+    const recorder = recording.recorder;
+    if (!recorder) return;
+    if (recorder.state !== 'inactive') {
+        try { recorder.stop(); return; } catch (e) { console.error(e); }
+    }
+    finishRecording();
+}
+
+function finishRecording () {
+    if (!recording.recorder) return;
+    recording.recorder = null;
+    recording.blur = false;
+    removeLiveBar(recording.bar);
+    recording.bar = null;
+    const blob = new Blob(recording.chunks, { type: recording.type });
+    recording.chunks = [];
+    refreshGUI();
+    if (!blob.size) {
+        showToast('Nothing was recorded · try again');
+        return;
+    }
+    recording.saving = true;
+    showToast('Saving the video…');
+    Promise.resolve()
+        .then(() => platform.saveVideo(blob, captureName(recording.ext)))
+        .then(result => {
+            const messages = { saved: 'Video saved to your gallery', downloaded: 'Video saved' };
+            if (messages[result]) showToast(messages[result]);
+        })
+        .catch(e => {
+            console.error(e);
+            showToast('Couldn’t save the video · try a shorter one');
+        })
+        .then(() => { recording.saving = false; });
+}
+
+// Runs every frame: counts down and stops at the chosen length
+function updateRecording (now) {
+    if (!isRecording()) return;
+    if (recording.started == null) recording.started = now;
+    const elapsed = (now - recording.started) / 1000;
+    if (elapsed >= recording.length) {
+        stopRecording();
+        return;
+    }
+    updateRecordingBar(elapsed);
+}
+
+function updateRecordingBar (elapsed) {
+    if (!recording.bar) return;
+    const left = Math.max(1, Math.ceil(recording.length - elapsed));
+    const text = 'Recording · ' + left + ' s';
+    if (recording.bar.text.textContent !== text) recording.bar.text.textContent = text;
+}
+
+// Small bars at the top of the screen for things that are running (recording, typing)
+function liveBar (kind, buttonLabel, onButton, onBar) {
+    let host = document.getElementById('live-bars');
+    if (!host) {
+        host = document.createElement('div');
+        host.id = 'live-bars';
+        host.className = 'live-bars';
+        document.body.appendChild(host);
+    }
+    const el = document.createElement('div');
+    el.className = 'live-bar ' + kind;
+    el.setAttribute('role', 'status');
+    const dot = document.createElement('span');
+    dot.className = 'live-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('span');
+    text.className = 'live-text';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'live-button';
+    button.textContent = buttonLabel;
+    button.addEventListener('click', e => { e.stopPropagation(); onButton(); });
+    if (onBar) {
+        text.setAttribute('role', 'button');
+        text.tabIndex = 0;
+        text.addEventListener('click', onBar);
+    }
+    el.append(dot, text, button);
+    host.appendChild(el);
+    return { el, text, button };
+}
+
+function removeLiveBar (bar) {
+    if (bar && bar.el) bar.el.remove();
+}
+
+// Out of sight the screen stops drawing, so whatever was recorded is saved
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') stopRecording();
+});
 
 function framebufferToTexture (target) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
@@ -6731,6 +7146,8 @@ function update (timestamp) {
     updatePalette(dt);
     updateBackground(dt);
     applyInputs(dt);
+    flushTyping();
+    updateRecording(now);
     // Emitters keep their 60-per-second rhythm even when fewer frames are drawn
     const emitSteps = Math.min(4, Math.max(1, Math.round(dt * 60)));
     for (let i = 0; i < emitSteps; i++) {
@@ -7323,6 +7740,16 @@ window.addEventListener('keydown', e => {
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'BUTTON')) return;
     if (e.target && e.target.closest && e.target.closest('.rs-ui')) return;
     if (modalOpen()) return;
+    if (typing.on && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        // Typing mode: keys write into the fluid instead of acting as shortcuts
+        if (e.key === 'Escape') stopTyping();
+        else if (e.key === 'Enter') typeChar('\n');
+        else if (e.key === 'Backspace') typeBackspace();
+        else if (e.key && e.key.length === 1) typeChar(e.key);
+        else return;
+        e.preventDefault();
+        return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
         e.preventDefault();
         if (e.shiftKey) redo(); else undo();
