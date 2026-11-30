@@ -787,7 +787,7 @@ describe('device settings', () => {
         assert.equal(app.run('config.BATTERY_SAVER'), true);
         app.close();
 
-        const bad = JSON.stringify({ FPS_LIMIT: '9000 FPS', RENDER_SCALE: 'max', DYE_RESOLUTION: 123456, HAPTICS: 'no' });
+        const bad = JSON.stringify({ FPS_LIMIT: '9000 FPS', RENDER_SCALE: 'max', DYE_RESOLUTION: 123456, HAPTICS: 'no', RANDOM_START: false });
         start({ storage: { ...WELCOMED, 'rippl.device': bad } });
         assert.equal(app.run('config.FPS_LIMIT'), '60 FPS', 'the phone default');
         assert.equal(app.run('config.RENDER_SCALE'), 85, 'the phone default');
@@ -1061,7 +1061,7 @@ describe('staying up on any device', () => {
     // Reloading can't happen inside the test page, so count the requests instead
     const countReloads = () => app.run('var reloads = 0; reloadApp = () => { reloads++; };');
     const resets = (...secondsAgo) => JSON.stringify(secondsAgo.map(s => Date.now() - s * 1000));
-    const HEAVY = JSON.stringify({ DYE_RESOLUTION: 2048, EFFECT_QUALITY: 'Ultra', RENDER_SCALE: 100, PARTICLE_LIMIT: 'Maximum', ADAPTIVE_QUALITY: false });
+    const HEAVY = JSON.stringify({ DYE_RESOLUTION: 2048, EFFECT_QUALITY: 'Ultra', RENDER_SCALE: 100, PARTICLE_LIMIT: 'Maximum', ADAPTIVE_QUALITY: false, RANDOM_START: false });
 
     test('a new phone starts in Balanced mode rather than flat out', () => {
         start({ storage: WELCOMED });
