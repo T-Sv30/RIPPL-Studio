@@ -3522,6 +3522,19 @@ const BUILTIN_PRESETS = {
     },
 };
 
+// How the built-in presets are grouped in the gallery, in order
+const PRESET_GROUPS = [
+    { label: 'Originals', names: ['Default', 'Aurora Dream', 'Lava Lamp', 'Neon Party', 'Ink on Paper', 'Starry Galaxy',
+        'Molten Gold', 'Abyss', 'Mandala', 'Storm Cell', 'Pixel Arcade', 'Watercolor', 'Supernova', 'Mercury', 'RGB Swirls'] },
+    { label: 'Classic', names: ['Classic Silk', 'Classic Neon', 'Classic Ink', 'Classic Storm', 'Classic Haze'] },
+    { label: 'Water', names: ['Calm Water', 'Ocean Waves', 'Waterfall', 'Maelstrom', 'Lagoon', 'Steam', 'Morning Mist',
+        'Frost', 'Snowfall', 'Monsoon', 'Bioluminescent Tide'] },
+    { label: 'Fire', names: ['Wildfire', 'Lava Flow', 'Embers', 'Candlelight', 'Volcano', 'Sunspot', 'Blue Flame'] },
+    { label: 'Air and sky', names: ['Smoke', 'Northern Sky', 'Twister', 'Electric Arc', 'Cumulus', 'Sandstorm'] },
+    { label: 'Earth', names: ['Crystal Cave', 'Toxic Waste', 'Oil Slick', 'Honey Drip', 'Forest Spores'] },
+    { label: 'Space', names: ['Event Horizon', 'Star Nursery'] },
+];
+
 const PRESET_SPACES = 10;   // how many presets of your own fit before one has to be replaced
 
 const presetState = {
@@ -5419,6 +5432,7 @@ function startUI () {
         ],
         presets: {
             names: presetNames,
+            groups: () => PRESET_GROUPS,
             current: () => presetState.current,
             isBuiltin,
             preview: presetPreview,

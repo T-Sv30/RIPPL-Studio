@@ -489,6 +489,39 @@ describe('presets', () => {
     const cards = () => app.$$('.rs-preset .rs-preset-name').map(n => n.textContent);
     const action = label => app.$$('.rs-actions .rs-btn').find(b => b.textContent === label);
 
+    test('built-in presets are grouped, and the chips jump to each group', () => {
+        start({ storage: WELCOMED });
+        const groups = JSON.parse(app.run('JSON.stringify(PRESET_GROUPS)'));
+        const builtin = JSON.parse(app.run('JSON.stringify(Object.keys(BUILTIN_PRESETS))'));
+        const placed = [].concat(...groups.map(g => g.names));
+        assert.deepEqual([...placed].sort(), [...builtin].sort(), 'every built-in preset is in exactly one group');
+        assert.equal(new Set(placed).size, placed.length);
+
+        openTab('Presets');
+        const headings = app.$$('.rs-group-heading').map(h => h.textContent);
+        assert.deepEqual(headings, ['Originals', 'Classic', 'Water', 'Fire', 'Air and sky', 'Earth', 'Space']);
+        const chips = app.$$('.rs-group-jump .rs-chip');
+        assert.deepEqual(chips.map(c => c.textContent), headings);
+        // Each heading is followed by its own cards
+        app.$$('.rs-group-heading').forEach((h, i) => {
+            assert.deepEqual(Array.from(h.nextElementSibling.querySelectorAll('.rs-preset-name')).map(n => n.textContent), groups[i].names);
+        });
+        let scrolledTo = null;
+        app.window.HTMLElement.prototype.scrollIntoView = function () { scrolledTo = this.textContent; };
+        app.click(chips[3]);
+        assert.equal(scrolledTo, 'Fire');
+        assert.deepEqual(app.errors, []);
+    });
+
+    test('a built-in preset left out of the groups still shows, under More', () => {
+        start({ storage: WELCOMED });
+        app.run("BUILTIN_PRESETS['Extra Look'] = { CURL: 7 }");
+        openTab('Presets');
+        const more = app.$$('.rs-group-heading').find(h => h.textContent === 'More');
+        assert.ok(more);
+        assert.deepEqual(Array.from(more.nextElementSibling.querySelectorAll('.rs-preset-name')).map(n => n.textContent), ['Extra Look']);
+    });
+
     test('save, rename and delete a look', async () => {
         start({ storage: WELCOMED });
         openTab('Presets');
